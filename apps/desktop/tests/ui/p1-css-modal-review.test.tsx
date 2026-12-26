@@ -140,7 +140,13 @@ describe("Wave D1b: U-087 (.app-surface stacking + LocaleBridge-scoped ModalPort
     const surfaceWithoutComments = surfaceBlock!.replace(/\/\*[\s\S]*?\*\//gu, "");
     expect(surfaceWithoutComments).not.toMatch(/\bcontainer(?:-type)?\s*:/u);
     expect(surfaceWithoutComments).not.toMatch(/\bcontain\s*:/u);
-    expect(shellCss).toMatch(/\.app-sidebar:has\(\.locale-picker__trigger\[aria-expanded="true"\]\)\s*\{\s*z-index:\s*55;/s);
+    const tokensCss = readFileSync(path.join(DESKTOP_ROOT, "src/ui/design/tokens.css"), "utf8");
+    expect(shellCss).toMatch(/\.app-sidebar:has\(\.locale-picker__trigger\[aria-expanded="true"\]\)\s*\{\s*z-index:\s*var\(--z-sidebar-elevated\);/s);
+    const elevatedZ = Number(tokensCss.match(/--z-sidebar-elevated:\s*(\d+);/u)?.[1]);
+    const titlebarZ = Number(tokensCss.match(/--z-titlebar:\s*(\d+);/u)?.[1]);
+    const overlayZ = Number(tokensCss.match(/--z-overlay:\s*(\d+);/u)?.[1]);
+    expect(elevatedZ).toBeGreaterThan(titlebarZ);
+    expect(elevatedZ).toBeLessThan(overlayZ);
   });
 
   it("portals into #avw-modal-root inside LocaleBridge (preserving live translation) and falls back inline when absent", async () => {

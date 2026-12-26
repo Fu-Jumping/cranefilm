@@ -151,16 +151,20 @@ describe("项目记忆 · 标题栏快捷菜单", () => {
     }),
   });
 
-  it("首次使用没有记忆：标题栏不出现快捷入口", () => {
+  it("首次使用没有记忆：顶栏不再出现重复时钟按钮，项目菜单内无最近项目条目", async () => {
+    const user = userEvent.setup();
     appBridge(() => okBody(SUMMARY_FIXTURE));
     window.location.hash = "#/overview";
     setOpenSummary(SUMMARY_FIXTURE);
     clearRecentProjects();
     render(<App loadDocuments={async () => ({ documents: [] })} />);
     expect(screen.queryByRole("button", { name: "最近项目" })).toBeNull();
+    await user.click(screen.getByTestId("titlebar-project-menu-trigger"));
+    const menu = screen.getByTestId("titlebar-project-menu");
+    expect(within(menu).queryAllByTestId("recent-project-menu-item")).toHaveLength(0);
   });
 
-  it("项目页展开菜单后一键切回以前打开的项目", async () => {
+  it("项目页展开左上项目切换菜单后一键切回以前打开的项目（合并全量最近项目并标当前）", async () => {
     const user = userEvent.setup();
     const stub = appBridge(() => okBody(SUMMARY_FIXTURE));
     window.location.hash = "#/overview";
@@ -168,14 +172,16 @@ describe("项目记忆 · 标题栏快捷菜单", () => {
     act(() => { rememberRecentProject(OTHER); });
     render(<App loadDocuments={async () => ({ documents: [] })} />);
 
-    const trigger = screen.getByRole("button", { name: "最近项目" });
+    expect(screen.queryByRole("button", { name: "最近项目" })).toBeNull();
+    const trigger = screen.getByTestId("titlebar-project-menu-trigger");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     await user.click(trigger);
-    const menu = screen.getByTestId("recent-projects-menu");
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+    const menu = screen.getByTestId("titlebar-project-menu");
+    expect(within(menu).getAllByTestId("recent-project-menu-item")).toHaveLength(2);
+    expect(menu).toHaveTextContent("当前");
     expect(trigger).toHaveAttribute("aria-expanded", "true");
 
-    await user.click(within(menu).getByRole("menuitem", { name: `快速打开 ${OTHER.projectName}` }));
+    await user.click(within(menu).getByRole("menuitem", { name: new RegExp(OTHER.projectName) }));
     await waitFor(() => {
       expect(stub.apiRequest).toHaveBeenCalledWith("POST", "/api/project/open", { path: OTHER.projectRoot });
     });
@@ -190,9 +196,9 @@ describe("项目记忆 · 标题栏快捷菜单", () => {
     act(() => { rememberRecentProject(OTHER); });
     render(<App loadDocuments={async () => ({ documents: [] })} />);
 
-    await user.click(screen.getByRole("button", { name: "最近项目" }));
-    const menu = screen.getByTestId("recent-projects-menu");
-    await user.click(within(menu).getByRole("menuitem", { name: `快速打开 ${OTHER.projectName}` }));
+    await user.click(screen.getByTestId("titlebar-project-menu-trigger"));
+    const menu = screen.getByTestId("titlebar-project-menu");
+    await user.click(within(menu).getByRole("menuitem", { name: new RegExp(OTHER.projectName) }));
     expect(await within(menu).findByRole("alert")).toHaveTextContent("该目录不是创作项目");
     expect(window.location.hash).toBe("#/overview");
     expect(getRecentProjects()).toHaveLength(2);

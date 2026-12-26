@@ -152,6 +152,9 @@ describe("V6-M3A UI 诊断、对齐与一键复制", () => {
     expect(screen.getByTestId("overview-workflow-summary")).toHaveTextContent("敏捷模式 · 按需关键帧 · 单镜上限 30s");
     expect(screen.getByTestId("overview-shot-shot-007a")).toHaveTextContent("07a");
 
+    // S1 默认最多显示前 3 条体检项避免嵌套滚动条，展开后呈现全部 5 项（4 个跳转按钮）
+    expect(screen.getAllByTestId("overview-diagnostic-jump")).toHaveLength(3);
+    fireEvent.click(screen.getByTestId("overview-diagnostics-toggle"));
     // overview 路由的过期项不显示无意义的「去对应镜头」空跳按钮；production 路由显示「去第 6 步」
     const jumpButtons = screen.getAllByTestId("overview-diagnostic-jump");
     expect(jumpButtons).toHaveLength(4);

@@ -1012,7 +1012,13 @@ describe("F3e theme, layout, and stacking CSS invariants", () => {
     expect(hubsCss).not.toContain(".loc-chip-num::after");
     expect(hubsCss).not.toContain(".ctx-tag::after");
 
-    // D07-08
-    expect(shellCss).toMatch(/\.app-sidebar:has\(\.locale-picker__trigger\[aria-expanded="true"\]\)\s*\{\s*z-index:\s*55;/s);
+    // D07-08（S1 收口为统一 z-index 令牌：侧栏展开语言菜单高于顶栏 50、低于弹窗遮罩 60）
+    const tokensCss = readFileSync(path.resolve(DESKTOP_ROOT, "src/ui/design/tokens.css"), "utf8");
+    expect(shellCss).toMatch(/\.app-sidebar:has\(\.locale-picker__trigger\[aria-expanded="true"\]\)\s*\{\s*z-index:\s*var\(--z-sidebar-elevated\);/s);
+    const elevatedZ = Number(tokensCss.match(/--z-sidebar-elevated:\s*(\d+);/u)?.[1]);
+    const titlebarZ = Number(tokensCss.match(/--z-titlebar:\s*(\d+);/u)?.[1]);
+    const overlayZ = Number(tokensCss.match(/--z-overlay:\s*(\d+);/u)?.[1]);
+    expect(elevatedZ).toBeGreaterThan(titlebarZ);
+    expect(elevatedZ).toBeLessThan(overlayZ);
   });
 });

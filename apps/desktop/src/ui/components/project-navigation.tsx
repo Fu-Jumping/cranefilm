@@ -1,16 +1,14 @@
 // 暗房青蓝四区桌面壳层：
-// - 38px 顶栏（回到主页 / 项目位置 / 项目下拉切换 / 项目配置快捷按钮 / 面包屑 / 未保存红点 / 后台生成胶囊 / AI 自动生成警示标 / 最近项目 / 全局唯一 AI 助手开关）
-// - 50px 纯图标左侧导航轨（工作流 → 分隔线 → 项目总览 → 集中审核(计数徽标) → 生成任务(状态点) → 素材库 → 项目配置 → 底部主题切换 + 应用设置）
-// - 40px L 形底部 7 步工作流步骤条（真实完成态青色点亮，第 6 步为成片制作与导出，第 7 步为发布物料）
+// - 38px 顶栏（回到主页 / 项目位置 / 项目下拉切换含全量最近项目 / 唯一「项目配置」文字按钮 / 面包屑 / 未保存红点 / 后台生成胶囊 / 快捷命令搜索 Ctrl+K）
+// - 50px 左侧图标轨（工作流 → 分隔线 → 项目总览 → 集中审核(计数徽标) → 暗房选片(状态点) → 素材库 → 底部语言、主题切换与设置；悬停/聚焦均显示 data-tip 气泡）
+// - 50px L 形底部 7 步工作流步骤条（图标 + 短中文标签 + data-tip 悬停/聚焦提示）
 import {
   ChevronDown,
   Clapperboard,
   ClipboardCheck,
-  Clock3,
   Compass,
   Film,
   Folder,
-  FolderOpen,
   Home,
   Image as ImageIcon,
   Images,
@@ -18,6 +16,7 @@ import {
   ListChecks,
   Moon,
   Palette,
+  Search,
   Send,
   Settings,
   SlidersHorizontal,
@@ -61,15 +60,15 @@ const projectLinks: readonly SideLink[] = [
   { route: "library", label: "素材库", icon: Images },
 ];
 
-/** 底部严格 7 步工作流步骤条（仅图标，全称走 aria-label / title / data-tip）。 */
-export const stepLinks: ReadonlyArray<{ route: StepRoute; label: string; icon: LucideIcon }> = [
-  { route: "planning", label: "策划与剧本", icon: Compass },
-  { route: "settings", label: "世界设定", icon: Palette },
-  { route: "storyboard", label: "分镜与镜头", icon: Clapperboard },
-  { route: "images", label: "关键帧生成", icon: ImageIcon },
-  { route: "videos", label: "视频生成", icon: Video },
-  { route: "production", label: "成片制作与导出", icon: Film },
-  { route: "publish", label: "发布物料", icon: Send },
+/** 底部严格 7 步工作流步骤条（图标 + 短中文文字标签，全称走 aria-label / title / data-tip）。 */
+export const stepLinks: ReadonlyArray<{ route: StepRoute; label: string; shortLabel: string; icon: LucideIcon }> = [
+  { route: "planning", label: "策划与剧本", shortLabel: "策划", icon: Compass },
+  { route: "settings", label: "世界设定", shortLabel: "设定", icon: Palette },
+  { route: "storyboard", label: "分镜与镜头", shortLabel: "分镜", icon: Clapperboard },
+  { route: "images", label: "关键帧生成", shortLabel: "关键帧", icon: ImageIcon },
+  { route: "videos", label: "视频生成", shortLabel: "视频", icon: Video },
+  { route: "production", label: "成片制作与导出", shortLabel: "成片", icon: Film },
+  { route: "publish", label: "发布物料", shortLabel: "发布", icon: Send },
 ];
 
 /** 顶栏面包屑页面名映射。 */
@@ -188,8 +187,8 @@ export function ProjectNavigation({
     }
   }, [current, projectRoot]);
 
-  const configActive = projectConfigOpen || current === "project-config";
   const settingsActive = settingsOpen || current === "app-settings";
+  void projectConfigOpen;
 
   const withShot = (route: ProjectRoute) =>
     shot && ["storyboard", "images", "videos", "production", "review"].includes(route) ? { shot } : {};
@@ -200,7 +199,8 @@ export function ProjectNavigation({
         <a
           href={routeHref(workflowTarget, withShot(workflowTarget))}
           aria-label="工作流"
-          title="工作流"
+          title="工作流（回到最近步骤）"
+          data-tip="工作流（回到最近步骤）"
           aria-current={workflowActive ? "true" : undefined}
           data-active={workflowActive ? "true" : "false"}
           data-nav="workflow"
@@ -223,6 +223,7 @@ export function ProjectNavigation({
               href={routeHref(item.route, withShot(item.route))}
               aria-label={item.label}
               title={item.label}
+              data-tip={item.label}
               aria-current={isCurrent ? "page" : undefined}
               data-active={isCurrent ? "true" : "false"}
               data-nav={item.route}
@@ -246,20 +247,6 @@ export function ProjectNavigation({
           );
         })}
 
-        <button
-          type="button"
-          className="app-sidebar__link"
-          data-testid="sidebar-project-config"
-          data-nav="project-config"
-          aria-label="项目配置"
-          title="项目配置"
-          aria-current={configActive ? "page" : undefined}
-          data-active={configActive ? "true" : "false"}
-          onClick={() => navigate("project-config", { tab: "specs" })}
-        >
-          <SlidersHorizontal aria-hidden size={18} strokeWidth={1.65} />
-        </button>
-
         <div className="app-sidebar__footer">
           <LocalePicker placement="sidebar" testId="sidebar-locale-toggle" />
 
@@ -269,6 +256,7 @@ export function ProjectNavigation({
             data-testid="sidebar-theme-toggle"
             aria-label="切换深色与浅色主题"
             title={effectiveTheme === "dark" ? "切换为浅色主题" : "切换为深色主题"}
+            data-tip={effectiveTheme === "dark" ? "切换为浅色主题" : "切换为深色主题"}
             onClick={toggleTheme}
           >
             {effectiveTheme === "dark" ? (
@@ -283,6 +271,7 @@ export function ProjectNavigation({
             className="app-sidebar__link app-sidebar__link--settings"
             aria-label="应用设置"
             title="应用设置"
+            data-tip="应用设置"
             aria-current={settingsActive ? "page" : undefined}
             data-active={settingsActive ? "true" : "false"}
             data-testid="sidebar-settings"
@@ -315,7 +304,10 @@ export function ProjectNavigation({
                   data-progress={progress}
                 >
                   <span className="app-stepbar__node">
-                    <Icon aria-hidden size={14} strokeWidth={1.7} />
+                    <Icon aria-hidden size={13} strokeWidth={1.75} />
+                  </span>
+                  <span className="app-stepbar__label" aria-hidden>
+                    {item.shortLabel}
                   </span>
                 </a>
               );
@@ -344,14 +336,12 @@ function AppTitlebar({
   const effectiveLocale = useLocale();
 
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
-  const [recentMenuOpen, setRecentMenuOpen] = useState(false);
   const [openingPath, setOpeningPath] = useState<string | null>(null);
   const [quickError, setQuickError] = useState<string | null>(null);
   const [revealError, setRevealError] = useState<string | null>(null);
   const [themeSaveError, setThemeSaveError] = useState<string | null>(null);
   const [localeSaveError, setLocaleSaveError] = useState<string | null>(null);
   const projectMenuBtnRef = useRef<HTMLButtonElement | null>(null);
-  const recentMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
   const quickOpenSeqRef = useRef(0);
   const openingRef = useRef(false);
@@ -377,26 +367,17 @@ function AppTitlebar({
   }, []);
 
   useEffect(() => {
-    if (!projectMenuOpen && !recentMenuOpen) return;
+    if (!projectMenuOpen) return;
     const closeOnOutside = (event: PointerEvent): void => {
       const target = event.target instanceof Element ? event.target : null;
-      if (projectMenuOpen && !target?.closest(".app-titlebar__project-wrap")) {
+      if (!target?.closest(".app-titlebar__project-wrap")) {
         setProjectMenuOpen(false);
-      }
-      if (recentMenuOpen && !target?.closest(".app-titlebar__recent")) {
-        setRecentMenuOpen(false);
       }
     };
     const closeOnEscape = (event: KeyboardEvent): void => {
       if (event.key !== "Escape" || isImeComposing(event) || hasOpenModalDialog()) return;
-      if (projectMenuOpen) {
-        setProjectMenuOpen(false);
-        projectMenuBtnRef.current?.focus();
-      }
-      if (recentMenuOpen) {
-        setRecentMenuOpen(false);
-        recentMenuBtnRef.current?.focus();
-      }
+      setProjectMenuOpen(false);
+      projectMenuBtnRef.current?.focus();
     };
     document.addEventListener("pointerdown", closeOnOutside);
     document.addEventListener("keydown", closeOnEscape);
@@ -404,7 +385,7 @@ function AppTitlebar({
       document.removeEventListener("pointerdown", closeOnOutside);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, [projectMenuOpen, recentMenuOpen]);
+  }, [projectMenuOpen]);
 
   useEffect(() => {
     if (revealError === null) return;
@@ -434,7 +415,6 @@ function AppTitlebar({
     if (openingRef.current || openingPath !== null) return;
     if (summary?.projectRoot === projectRoot) {
       setProjectMenuOpen(false);
-      setRecentMenuOpen(false);
       setQuickError(null);
       return;
     }
@@ -448,7 +428,6 @@ function AppTitlebar({
           const opened = await desktopClient.openProject(projectRoot);
           if (!mountedRef.current || seq !== quickOpenSeqRef.current) return;
           setProjectMenuOpen(false);
-          setRecentMenuOpen(false);
           // 先同步切路由至 overview，再提交新项目摘要并复位工作流步骤记忆，避免旧项目步骤在帧间回写新项目。
           lastWorkflowStep = "planning";
           lastWorkflowProjectRoot = opened.projectRoot;
@@ -469,7 +448,6 @@ function AppTitlebar({
     });
     if (!immediate) {
       setProjectMenuOpen(false);
-      setRecentMenuOpen(false);
     }
   };
 
@@ -484,8 +462,6 @@ function AppTitlebar({
       setRevealError(formatNavigationError(error));
     }
   };
-
-  const recentTopFive = recent.slice(0, 5);
 
   return (
     <header className="app-titlebar" data-testid="app-titlebar">
@@ -528,7 +504,6 @@ function AppTitlebar({
                 aria-expanded={projectMenuOpen}
                 onClick={() => {
                   setProjectMenuOpen((value) => !value);
-                  setRecentMenuOpen(false);
                   setQuickError(null);
                 }}
               >
@@ -549,45 +524,40 @@ function AppTitlebar({
                     {!summary && <span className="app-menu-item__meta">未打开</span>}
                   </div>
 
-                  {summary !== null && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="app-menu-item"
-                      data-testid="project-menu-config"
-                      onClick={() => {
-                        setProjectMenuOpen(false);
-                        navigate("project-config", { tab: "specs" });
-                      }}
-                    >
-                      <span>项目配置</span>
-                      <span className="app-menu-item__meta">规格 · 风格 · 模型</span>
-                    </button>
-                  )}
-
-                  {recentTopFive.length > 0 && (
+                  {recent.length > 0 && (
                     <>
                       <div className="app-menu-label">最近项目</div>
-                      {recentTopFive.map((item) => {
-                        const isCur = summary?.projectRoot === item.projectRoot;
-                        return (
-                          <button
-                            key={item.projectRoot}
-                            type="button"
-                            role="menuitem"
-                            className="app-menu-item"
-                            disabled={openingPath !== null}
-                            onClick={() => void quickOpen(item.projectRoot)}
-                          >
-                            <span className="truncate">
-                              {openingPath === item.projectRoot ? "打开中…" : <UserText>{item.projectName}</UserText>}
-                            </span>
-                            <span className="app-menu-item__meta">
-                              {isCur ? "当前" : formatOpenedAt(item.openedAt, effectiveLocale)}
-                            </span>
-                          </button>
-                        );
-                      })}
+                      <ul className="app-project-menu__list">
+                        {recent.map((item) => {
+                          const isCur = summary?.projectRoot === item.projectRoot;
+                          return (
+                            <li key={item.projectRoot}>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="app-menu-item"
+                                data-testid="recent-project-menu-item"
+                                data-project-root={item.projectRoot}
+                                title={item.projectRoot}
+                                disabled={openingPath !== null}
+                                onClick={() => void quickOpen(item.projectRoot)}
+                              >
+                                <span className="app-menu-item__main">
+                                  <span className="truncate">
+                                    {openingPath === item.projectRoot ? "打开中…" : <UserText>{item.projectName}</UserText>}
+                                  </span>
+                                  <UserText as="span" className="app-menu-item__path">
+                                    {item.projectRoot}
+                                  </UserText>
+                                </span>
+                                <span className="app-menu-item__meta">
+                                  {isCur ? "当前" : formatOpenedAt(item.openedAt, effectiveLocale)}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </>
                   )}
 
@@ -673,76 +643,19 @@ function AppTitlebar({
           </a>
         )}
 
-        {current !== undefined && recent.length > 0 && (
-          <div className="app-titlebar__recent">
-            <button
-              ref={recentMenuBtnRef}
-              type="button"
-              className="app-titlebar__action"
-              aria-label="最近项目"
-              title="最近项目"
-              aria-haspopup="menu"
-              aria-expanded={recentMenuOpen}
-              data-recent-menu={recentMenuOpen ? "open" : "closed"}
-              onClick={() => {
-                setRecentMenuOpen((value) => !value);
-                setProjectMenuOpen(false);
-                setQuickError(null);
-              }}
-            >
-              <Clock3 aria-hidden size={15} strokeWidth={1.6} />
-            </button>
-            {recentMenuOpen && (
-              <div
-                className="app-recent-menu"
-                role="menu"
-                aria-label="最近打开的项目"
-                data-testid="recent-projects-menu"
-              >
-                <p className="app-recent-menu__head">
-                  最近项目
-                </p>
-                <ul className="app-recent-menu__list">
-                  {recent.map((item) => (
-                    <li key={item.projectRoot}>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="app-recent-menu__item"
-                        data-testid="recent-project-menu-item"
-                        data-project-root={item.projectRoot}
-                        aria-label={`快速打开 ${item.projectName}`}
-                        title={item.projectRoot}
-                        disabled={openingPath !== null}
-                        onClick={() => void quickOpen(item.projectRoot)}
-                      >
-                        <FolderOpen aria-hidden size={15} strokeWidth={1.7} />
-                        <span className="app-recent-menu__meta">
-                          <span className="app-recent-menu__name">
-                            {openingPath === item.projectRoot ? "打开中…" : <UserText>{item.projectName}</UserText>}
-                          </span>
-                          <UserText as="span" className="app-recent-menu__path">{item.projectRoot}</UserText>
-                        </span>
-                        <span className="app-recent-menu__time">{formatOpenedAt(item.openedAt, effectiveLocale)}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                <a
-                  className="app-recent-menu__more"
-                  href={routeHref("open")}
-                  onClick={() => setRecentMenuOpen(false)}
-                >
-                  打开其他…
-                </a>
-                {quickError !== null && (
-                  <p className="app-recent-menu__error" role="alert">
-                    {quickError}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+        {current !== undefined && (
+          <button
+            type="button"
+            className="app-titlebar__search-btn"
+            data-testid="titlebar-command-palette"
+            aria-label="打开快捷搜索"
+            title="搜索与快速跳转（Ctrl+K）"
+            onClick={() => window.dispatchEvent(new CustomEvent("avw:open-command-palette"))}
+          >
+            <Search aria-hidden size={13} strokeWidth={1.7} />
+            <span className="app-titlebar__search-label">搜索</span>
+            <kbd className="app-titlebar__search-kbd">Ctrl+K</kbd>
+          </button>
         )}
 
         {current === undefined && (
@@ -774,7 +687,7 @@ function AppTitlebar({
           </>
         )}
 
-        {(revealError !== null || themeSaveError !== null || localeSaveError !== null || (quickError !== null && !projectMenuOpen && !recentMenuOpen)) && (
+        {(revealError !== null || themeSaveError !== null || localeSaveError !== null || (quickError !== null && !projectMenuOpen)) && (
           <div className="app-titlebar__error" role="alert" data-testid="titlebar-error">
             <span>{revealError ?? themeSaveError ?? localeSaveError ?? quickError}</span>
             <button

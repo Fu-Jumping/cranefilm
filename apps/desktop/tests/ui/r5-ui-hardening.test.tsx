@@ -766,16 +766,16 @@ describe("Round 5 Track B UI 加固回归", () => {
     fireEvent.click(screen.getByTestId("overview-inline-error-dismiss"));
     expect(screen.queryByTestId("overview-inline-error")).not.toBeInTheDocument();
 
-    // 展开更多菜单后切换 projectRoot：必须自动收起
+    // 打开体检明细弹窗后切换 projectRoot：必须自动收起
     dashboardFails = false;
     healthFails = false;
-    fireEvent.click(screen.getByTestId("overview-more-btn"));
-    expect(screen.getByTestId("overview-more-menu")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("overview-health-badge"));
+    expect(await screen.findByTestId("overview-health-dialog")).toBeInTheDocument();
     act(() => {
       setOpenSummary({ ...SUMMARY_FIXTURE, projectRoot: "E:/夹具/另一个项目", projectName: "另一个项目" });
     });
     rerender(<OverviewPage />);
-    await waitFor(() => expect(screen.queryByTestId("overview-more-menu")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByTestId("overview-health-dialog")).not.toBeInTheDocument());
   });
 
   it("P1-5, P1-6 & P2-6: GenerationPage 视频 onPlay/onPause 与 play() 拒接回退、切 compareMode 暂停、迟到瑕疵不误清、卸载守卫与共享 IME 守卫", async () => {

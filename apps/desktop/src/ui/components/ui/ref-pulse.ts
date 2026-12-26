@@ -122,7 +122,11 @@ export function pulseRefElement(
   element.classList.add("avw-target-pulse", "avw-ref-pulse");
   element.setAttribute("data-ref-pulsing", "true");
   if (typeof element.scrollIntoView === "function") {
-    element.scrollIntoView({ behavior: "smooth", block: "center" });
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    element.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "center" });
   }
   if (onDone !== undefined) {
     activeDoneCallbacks.set(element, onDone);

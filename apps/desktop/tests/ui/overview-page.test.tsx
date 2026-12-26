@@ -166,18 +166,18 @@ describe("项目总览页 · 原型结构与核心交互", () => {
     expect(screen.getByTestId("overview-kpi-vid")).toHaveTextContent("1/3");
     expect(screen.getByTestId("overview-kpi-todos")).toHaveTextContent("3");
 
-    const stepChain = screen.getByTestId("overview-step-chain");
-    expect(within(stepChain).getAllByRole("button")).toHaveLength(7);
-    expect(stepChain).not.toHaveTextContent("配音");
-    expect(stepChain).not.toHaveTextContent("生产清单");
+    expect(screen.queryByTestId("overview-step-chain")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overview-more-btn")).not.toBeInTheDocument();
+    expect(screen.getByTestId("overview-next-cta")).toHaveTextContent("继续：去暗房选片");
+    expect(screen.getByTestId("overview-kpi-shots").querySelector(".kpi-bar")).toBeNull();
+    expect(screen.getByTestId("overview-kpi-todos").querySelector(".kpi-bar")).toBeNull();
 
     const page = screen.getByTestId("overview-page");
     expect(page).not.toHaveTextContent("内容/00_镜头总表.md");
     expect(page).not.toHaveTextContent("内容树模式");
 
-    await user.click(screen.getByTestId("overview-more-btn"));
-    await user.click(screen.getByTestId("overview-more-config"));
-    expect(window.location.hash).toBe("#/project-config");
+    await user.click(screen.getByTestId("overview-edit-planning"));
+    expect(window.location.hash).toBe("#/planning");
   });
 
   it("全部收起/全部展开控制场次树；待办「定位」滚动并挂高亮", async () => {

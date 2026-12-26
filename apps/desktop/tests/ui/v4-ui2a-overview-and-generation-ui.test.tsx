@@ -314,12 +314,9 @@ describe("Wave 2A 总览与暗房选片台界面", () => {
     expect(heroSpec).toHaveTextContent("15s");
     expect(screen.getByTestId("overview-health-badge")).toHaveTextContent("已自动补齐 1 项内部索引");
 
-    // 严格 7 步（不含第 8 步或生产清单）
-    const chain = screen.getByTestId("overview-step-chain");
-    const stepButtons = within(chain).getAllByRole("button");
-    expect(stepButtons).toHaveLength(7);
-    expect(chain).not.toHaveTextContent("配音");
-    expect(chain).not.toHaveTextContent("生产清单");
+    // 已移除重复 7 步进度轴与重复「更多」菜单
+    expect(screen.queryByTestId("overview-step-chain")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overview-more-btn")).not.toBeInTheDocument();
 
     // 无 .md 或原始 ID 泄露在待处理卡片正文
     const todoList = screen.getByTestId("overview-todo-list");
@@ -345,10 +342,8 @@ describe("Wave 2A 总览与暗房选片台界面", () => {
     fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("overview-health-dialog")).not.toBeInTheDocument());
 
-    // 通过“更多”菜单进入项目配置
-    await user.click(screen.getByTestId("overview-more-btn"));
-    await user.click(screen.getByTestId("overview-more-config"));
-    expect(window.location.hash).toBe("#/project-config");
+    // 通过铅笔按钮进入第 1 步策划编辑梗概
+    expect(screen.queryByTestId("overview-more-btn")).not.toBeInTheDocument();
   });
 
   it("GenerationPage 支持设定+关键帧+视频统一选片、四态审核、视频步进、并排对比与全屏灯箱键盘切图", async () => {

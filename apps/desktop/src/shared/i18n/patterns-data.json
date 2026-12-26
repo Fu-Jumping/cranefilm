@@ -9647,5 +9647,96 @@
     "{0}設定",
     "Paramètre {0}",
     "Ajuste de {0}"
+  ],
+  [
+    "^(\\d+) 项待核对$",
+    [
+      0
+    ],
+    "{0} 項待核對",
+    "{0} to review",
+    "{0} 件要確認",
+    "{0} à vérifier",
+    "{0} por revisar"
+  ],
+  [
+    "^展开其余 (\\d+) 项$",
+    [
+      0
+    ],
+    "展開其餘 {0} 項",
+    "Show {0} more",
+    "残り {0} 件を表示",
+    "Afficher {0} de plus",
+    "Mostrar {0} más"
+  ],
+  [
+    "^另有 (.+?) 项待核对提醒（错误 (.+?) · 提醒 (.+?) · 过期 (.+?)），详见项目体检面板。$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "另有 {0} 項待核對提醒（錯誤 {1} · 提醒 {2} · 過期 {3}），詳見專案健檢面板。",
+    "{0} additional alerts to review (errors {1} · warnings {2} · stale {3}). See Project Health Check.",
+    "確認が必要な通知が他に {0} 件あります（エラー {1} · 警告 {2} · 期限切れ {3}）。プロジェクト診断パネルをご覧ください。",
+    "{0} autres alertes à vérifier (erreurs {1} · avertissements {2} · obsolètes {3}). Voir le diagnostic du projet.",
+    "Hay otras {0} alertas por revisar (errores {1} · avisos {2} · desactualizados {3}). Consulta el panel de revisión del proyecto."
+  ],
+  [
+    "^(\\d+) 平台文案就绪$",
+    [
+      0
+    ],
+    "{0} 平台文案就緒",
+    "{0} platform copy ready",
+    "{0} プラットフォームの文言が準備完了",
+    "{0} texte de plateforme prêt",
+    "{0} texto de plataforma listo"
+  ],
+  [
+    "^落后约 (\\d+) 分钟$",
+    [
+      0
+    ],
+    "落後約 {0} 分鐘",
+    "behind by ~{0} min",
+    "約 {0} 分の遅れ",
+    "en retard d'environ {0} min",
+    "con ~{0} min de retraso"
+  ],
+  [
+    "^落后约 (\\d+) 小时$",
+    [
+      0
+    ],
+    "落後約 {0} 小時",
+    "behind by ~{0} h",
+    "約 {0} 時間の遅れ",
+    "en retard d'environ {0} h",
+    "con ~{0} h de retraso"
+  ],
+  [
+    "^落后约 (\\d+) 天$",
+    [
+      0
+    ],
+    "落後約 {0} 天",
+    "behind by ~{0} d",
+    "約 {0} 日の遅れ",
+    "en retard d'environ {0} j",
+    "con ~{0} d de retraso"
+  ],
+  [
+    "^继续：(.+)$",
+    [
+      0
+    ],
+    "繼續：{0}",
+    "Continue: {0}",
+    "続ける：{0}",
+    "Continuer : {0}",
+    "Continuar: {0}"
   ]
 ]

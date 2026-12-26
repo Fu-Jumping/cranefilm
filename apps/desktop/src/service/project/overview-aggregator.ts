@@ -269,6 +269,32 @@ function extractShotIdFromRelPath(relPath: string | undefined): string | undefin
   return undefined;
 }
 
+function formatHumanLag(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 60) return "不到 1 分钟";
+  if (seconds < 3600) return `约 ${Math.max(1, Math.round(seconds / 60))} 分钟`;
+  if (seconds < 86400) return `约 ${Math.max(1, Math.round(seconds / 3600))} 小时`;
+  return `约 ${Math.max(1, Math.round(seconds / 86400))} 天`;
+}
+
+function humanizeFreshnessReason(raw: string): string {
+  return raw
+    .replace(/修改时间晚于下游\s*(\d+)\s*秒/gu, (_, sec: string) => `落后${formatHumanLag(Number(sec))}`)
+    .replace(/投影清单时间落后上游\s*(\d+)\s*秒/gu, (_, sec: string) => `落后${formatHumanLag(Number(sec))}`)
+    .replace(/直接引用的上游文档较新\s*(\d+)\s*秒/gu, (_, sec: string) => `落后${formatHumanLag(Number(sec))}`);
+}
+
+function friendlyDocStem(relPath: string): string {
+  const base = path.posix.basename(relPath.replaceAll("\\", "/"));
+  const withoutExt = base.replace(/\.(?:md|markdown|json)$/iu, "");
+  const withoutOrder = withoutExt.replace(/^\d{2}_/u, "").trim();
+  if (!withoutOrder || RAW_ID_PATTERN.test(withoutOrder)) {
+    RAW_ID_PATTERN.lastIndex = 0;
+    return "";
+  }
+  RAW_ID_PATTERN.lastIndex = 0;
+  return withoutOrder;
+}
+
 function resolveDiagnosticNavigation(
   relPath: string | undefined,
   shotLabelMap: Map<string, string>,
@@ -305,7 +331,13 @@ function resolveDiagnosticNavigation(
       targetLabel: "第 2 步世界设定",
     };
   }
-  if (normalized.startsWith("01_概念策划") || normalized.startsWith("00_前期研究")) {
+  if (normalized.startsWith("00_前期研究")) {
+    return {
+      route: "planning",
+      targetLabel: "前期研究简报",
+    };
+  }
+  if (normalized.startsWith("01_概念策划")) {
     return {
       route: "planning",
       targetLabel: "第 1 步策划与剧本",
@@ -1037,12 +1069,17 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
     : [];
   const filledPlatforms = enabledPlatforms.filter((item) => item.title.trim().length > 0 && item.body.trim().length > 0);
   const hasPublishSaved = Boolean(publishBundle?.updatedAt);
-  const step7Status: OverviewStepStatus = enabledPlatforms.length > 0 && filledPlatforms.length >= enabledPlatforms.length && hasPublishSaved
-    ? "done"
-    : filledPlatforms.length > 0 || hasPublishSaved
-      ? "active"
-      : "idle";
-  const step7Text = filledPlatforms.length > 0 ? `${filledPlatforms.length} 平台就绪` : "未开始";
+  const step7ReadyByMedia = step6Status === "done" || vidReadyTotal > 0;
+  const step7Status: OverviewStepStatus =
+    enabledPlatforms.length > 0
+    && filledPlatforms.length >= enabledPlatforms.length
+    && hasPublishSaved
+    && step7ReadyByMedia
+      ? "done"
+      : filledPlatforms.length > 0 || hasPublishSaved
+        ? "active"
+        : "idle";
+  const step7Text = filledPlatforms.length > 0 ? `${filledPlatforms.length} 平台文案就绪` : "未开始";
 
   const steps: OverviewStepNode[] = [
     { index: 1, key: "planning", title: "策划与剧本", status: step1Status, statusText: step1Text, route: "planning" },
@@ -1174,7 +1211,13 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
     const upstreamRel = stale.upstreamPath.replaceAll("\\", "/");
     const nav = resolveDiagnosticNavigation(downstreamRel, shotLabelMap);
     const upstreamNav = resolveDiagnosticNavigation(upstreamRel, shotLabelMap);
-    const cleanStaleReason = sanitizeHumanText(stale.reason, shotLabelMap, entityLabelMap, sceneLabelMap);
+    const cleanStaleReason = humanizeFreshnessReason(
+      sanitizeHumanText(stale.reason, shotLabelMap, entityLabelMap, sceneLabelMap),
+    );
+    const stem = !nav.shotId ? friendlyDocStem(downstreamRel) : "";
+    const targetLabel = stem && !nav.targetLabel.includes(stem)
+      ? `${nav.targetLabel} · ${stem}`
+      : nav.targetLabel;
     let advice = "建议核对并同步更新，使其与最新上游内容保持一致。";
     if (downstreamRel.startsWith("_views/obsidian")) {
       advice = "建议重新整理阅读视图，使其与最新剧本和设定保持一致。";
@@ -1190,7 +1233,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
       advice = "建议核对对外合作说明与最新设定、剧本是否一致。";
     }
     const reasonClean = sanitizeHumanText(
-      `${nav.targetLabel} 落后于上游「${upstreamNav.targetLabel}」（${cleanStaleReason}），${advice}`,
+      `落后于上游「${upstreamNav.targetLabel}」（${cleanStaleReason}），${advice}`,
       shotLabelMap,
       entityLabelMap,
       sceneLabelMap,
@@ -1200,7 +1243,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
       upstreamRelPath: upstreamRel,
       reason: reasonClean,
       ...(nav.shotId ? { shotId: nav.shotId } : {}),
-      targetLabel: nav.targetLabel,
+      targetLabel,
       route: nav.route,
       ...(nav.params ? { params: nav.params } : {}),
     };

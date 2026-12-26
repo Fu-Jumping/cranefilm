@@ -364,9 +364,11 @@ describe("Round 4 UI hardening", () => {
   });
 
   it("R4-UI-P2-01 / P2-03 / P2-04: CSS 层级、全局脉冲高亮与设置开关焦点环均到位", () => {
+    const tokensCss = readFileSync(path.join(UI_ROOT, "design/tokens.css"), "utf8");
     const shellCss = readFileSync(path.join(UI_ROOT, "design/shell.css"), "utf8");
     const titlebarMatch = shellCss.match(/\.app-titlebar\s*\{[^}]*\}/u);
-    expect(titlebarMatch?.[0]).toContain("z-index: 50;");
+    expect(titlebarMatch?.[0]).toContain("z-index: var(--z-titlebar);");
+    expect(tokensCss).toContain("--z-titlebar: 50;");
 
     const appCss = readFileSync(path.join(UI_ROOT, "app.css"), "utf8");
     expect(appCss).toMatch(/\.avw-ref-pulse,\s*\.avw-target-pulse\s*\{[^}]*border-color:\s*var\(--wb-accent\);[^}]*box-shadow:\s*0 0 0 2px color-mix\(in oklab, var\(--wb-accent\) 35%, transparent\);/u);

@@ -360,8 +360,7 @@ describe("SW-P0-09 & SW-P2-03 · OverviewPage 体检弹窗焦点闭环、防拖�
     await waitFor(() => expect(screen.queryByTestId("overview-health-dialog")).not.toBeInTheDocument());
   });
 
-  it("OverviewPage 更多菜单使用标准 .popover-menu 并在 Esc 时归还焦点；错误态不渲染空条带", async () => {
-    const user = userEvent.setup();
+  it("OverviewPage 已移除重复「更多」菜单；错误态不渲染空条带", async () => {
     installDesktopStub({
       apiRequest: routingApiRequest([
         { method: "GET", path: "/api/project/overview-dashboard", respond: () => okBody(makeDashboard()) },
@@ -369,13 +368,9 @@ describe("SW-P0-09 & SW-P2-03 · OverviewPage 体检弹窗焦点闭环、防拖�
       ]),
     });
     const view = render(<OverviewPage />);
-    const moreBtn = await screen.findByTestId("overview-more-btn");
-    await user.click(moreBtn);
-    const menu = screen.getByTestId("overview-more-menu");
-    expect(menu).toHaveClass("popover-menu");
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("overview-more-menu")).not.toBeInTheDocument());
-    expect(moreBtn).toHaveFocus();
+    await screen.findByTestId("overview-page");
+    expect(screen.queryByTestId("overview-more-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("overview-step-chain")).not.toBeInTheDocument();
 
     view.unmount();
     installDesktopStub({

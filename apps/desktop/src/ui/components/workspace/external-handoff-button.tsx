@@ -27,18 +27,24 @@ export function ExternalHandoffButton({
 }: ExternalHandoffButtonProps) {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [toastVisible, setToastVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
   const reqSeqRef = useRef(0);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearTimers = useCallback(() => {
     if (copiedTimerRef.current !== null) {
       clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = null;
+    }
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
     }
     if (errorTimerRef.current !== null) {
       clearTimeout(errorTimerRef.current);
@@ -61,6 +67,7 @@ export function ExternalHandoffButton({
     clearTimers();
     setBusy(false);
     setCopied(false);
+    setToastVisible(false);
     setError(null);
   }, [target, shotId, relPath, clearTimers]);
 
@@ -93,11 +100,17 @@ export function ExternalHandoffButton({
         return;
       }
       if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+      if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
       setCopied(true);
+      setToastVisible(true);
       copiedTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setCopied(false);
         copiedTimerRef.current = null;
       }, 2000);
+      toastTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setToastVisible(false);
+        toastTimerRef.current = null;
+      }, 2800);
     } catch (cause: unknown) {
       if (!mountedRef.current || seq !== reqSeqRef.current) return;
       showError(cause instanceof Error && cause.message.trim().length > 0 ? cause.message : "生成指令失败");
@@ -133,6 +146,16 @@ export function ExternalHandoffButton({
         )}
         <span>{busy ? "生成中…" : copied ? "已复制" : label}</span>
       </button>
+      {toastVisible && (
+        <span
+          className="external-handoff-toast"
+          role="status"
+          aria-live="polite"
+          data-testid={`${resolvedTestId}-toast`}
+        >
+          已复制交接指令，请粘贴到外部 AI 对话
+        </span>
+      )}
       {error !== null && (
         <span
           className="external-handoff-error"

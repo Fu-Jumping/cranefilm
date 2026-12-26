@@ -834,11 +834,10 @@ describe("方向 3 切片 3 · 新建作品默认外部编辑器选择与全步�
     const handoffBtn = await screen.findByTestId("overview-handoff-btn");
     await user.click(handoffBtn);
     await waitFor(() => expect(handoffBtn).toHaveTextContent("已复制"));
+    expect(screen.getByTestId("overview-handoff-btn-toast")).toHaveTextContent("已复制交接指令，请粘贴到外部 AI 对话");
     expect(writeSpy).toHaveBeenCalledWith("总览外部 AI 交接指令");
 
-    await user.click(screen.getByTestId("overview-more-btn"));
-    await user.click(screen.getByTestId("overview-more-collab"));
-    expect(window.location.hash).toBe("#/project-config?tab=collab");
+    expect(screen.queryByTestId("overview-more-btn")).not.toBeInTheDocument();
   });
 
   it("新增协作样式静态红线审计：零 >=2px 左侧彩条、零 backdrop-filter，且聚焦环、截断与按钮高度达标", () => {

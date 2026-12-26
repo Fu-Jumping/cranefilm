@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// UI-1A 导航契约：50px 左侧图标轨（工作流 + 4 项目入口 + 项目配置 + 主题切换 + 应用设置）与严格 7 步底栏。
+// UI-1A 导航契约：50px 左侧图标轨（工作流 + 4 项目入口 + 语言 + 主题切换 + 应用设置，均带 data-tip 气泡）与带短中文标签的 7 步底栏。
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ const projectEntries = () => within(screen.getByRole("navigation", { name: "项�
 const stepEntries = () => within(screen.getByRole("navigation", { name: "工作流步骤" }));
 
 describe("App Shell · 左侧项目导航与底部 7 步工作流条", () => {
-  it("侧栏置顶工作流，后接总览/审核/任务/素材库/项目配置与底部主题/设置；彻底移除旧交付重复入口与生产清单", () => {
+  it("侧栏置顶工作流，后接总览/审核/任务/素材库与底部语言/主题/设置（项目配置仅保留顶栏文字按钮）；底栏 7 步带短中文标签与 data-tip", () => {
     render(<ProjectNavigation current="overview" />);
 
     const sidebar = screen.getByRole("navigation", { name: "项目导航" });
@@ -26,6 +26,7 @@ describe("App Shell · 左侧项目导航与底部 7 步工作流条", () => {
     expect(sideLinks).toHaveLength(6);
     expect(sidebar.firstElementChild).toBe(sideLinks[0]);
     expect(sideLinks[0]).toHaveAttribute("aria-label", "工作流");
+    expect(sideLinks[0]).toHaveAttribute("data-tip", "工作流（回到最近步骤）");
     expect(sidebar.children[1]).toHaveClass("app-sidebar__rule");
     expect(sideLinks.map((link) => link.getAttribute("href"))).toEqual([
       expect.stringMatching(/^#\/(planning|settings|storyboard|images|videos|production|publish)$/),
@@ -43,24 +44,36 @@ describe("App Shell · 左侧项目导航与底部 7 步工作流条", () => {
       "素材库",
       "应用设置",
     ]);
-    // 侧栏同时提供项目配置与主题切换两个按钮，彻底移除旧「成片预演与交付」「交付」侧栏链接
-    expect(projectEntries().getByTestId("sidebar-project-config")).toHaveAttribute("aria-label", "项目配置");
+    // S1 去重：左轨不再重复渲染项目配置纯图标按钮，仅保留顶栏唯一文字按钮
+    expect(projectEntries().queryByTestId("sidebar-project-config")).toBeNull();
     expect(projectEntries().getByTestId("sidebar-theme-toggle")).toHaveAttribute("aria-label", "切换深色与浅色主题");
     expect(projectEntries().queryByRole("link", { name: /成片预演与交付|^交付$/ })).toBeNull();
 
-    // 侧栏纯图标：不渲染可见文字
+    // 侧栏纯图标：不渲染可见文字，全部带 data-tip
     for (const link of sideLinks) {
       expect(link.querySelector(".app-sidebar__text")).toBeNull();
       expect(String(link.textContent ?? "").replace(/\s/g, "")).toBe("");
-      expect(link.getAttribute("title")).toBe(link.getAttribute("aria-label"));
+      expect(link.getAttribute("data-tip")).toBeTruthy();
+      expect(link.getAttribute("title")).toBe(link.getAttribute("data-tip"));
     }
 
-    // 底部严格 7 步
+    // 底部严格 7 步：带短中文标签与悬停/聚焦 data-tip
     const bar = screen.getByRole("navigation", { name: "工作流步骤" });
     const stepLinks = stepEntries().getAllByRole("link");
     expect(stepLinks).toHaveLength(7);
-    expect((bar.textContent ?? "").replace(/\s/g, "")).toBe("");
+    expect([...bar.querySelectorAll(".app-stepbar__label")].map((el) => el.textContent)).toEqual([
+      "策划",
+      "设定",
+      "分镜",
+      "关键帧",
+      "视频",
+      "成片",
+      "发布",
+    ]);
     expect(bar.querySelectorAll(".app-stepbar__node")).toHaveLength(7);
+    for (const link of stepLinks) {
+      expect(link.getAttribute("data-tip")).toBeTruthy();
+    }
     expect(stepLinks.map((link) => link.getAttribute("href"))).toEqual([
       "#/planning",
       "#/settings",

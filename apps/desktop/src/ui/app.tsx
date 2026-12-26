@@ -1,10 +1,11 @@
 // 根组件：统一 7 步工作流 + 项目级视图 + 居中浮层弹窗路由（app-settings / project-config）。
 // - production（含旧路由 delivery / sequence 规范化）直接挂载 SequencePage（成片制作与导出），不再交给 StepPage；
 // - app-settings 与 project-config 均作为浮层叠加在底层页面之上，打开/关闭不卸载底层页面；
-// - 注册全局 Ctrl+,（开关应用设置）与 Ctrl+/（开关全局 AI 助手；开始页、浮层路由或存在 dialog[open] / [role="dialog"][aria-modal="true"] 时不触发）。
+// - 注册全局 Ctrl+,（开关应用设置）与 Ctrl+K / Cmd+K（快捷命令面板，均尊重中文输入法合成态且不抢模态焦点）。
 import { Home, RotateCcw } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { CommandPalette } from "./components/command-palette.js";
 import { GenerationExtensionHost } from "./components/extensions/generation-extension-provider.js";
 import { LocaleBridge } from "./components/locale-bridge.js";
 import { AVW_MODAL_ROOT_ID } from "./components/modal-portal.js";
@@ -429,6 +430,7 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
         </ErrorBoundary>
       )}
       <div id={AVW_MODAL_ROOT_ID} data-avw-modal-root="" />
+      <CommandPalette />
     </LocaleBridge>
   );
 }

@@ -341,8 +341,6 @@ describe("Batch 6 Line 6A：窄屏抽屉、视觉收口与系统主题透传", (
     render(<OverviewPage />);
     await screen.findByTestId("overview-page");
     expect(screen.queryByTestId("overview-config-btn")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("overview-more-btn"));
-    fireEvent.click(screen.getByTestId("overview-more-config"));
-    expect(window.location.hash).toBe("#/project-config");
+    expect(screen.queryByTestId("overview-more-btn")).not.toBeInTheDocument();
   });
 });

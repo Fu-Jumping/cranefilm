@@ -929,8 +929,9 @@ describe("Track B 回归测试：竞态修复、D63 交互抛光与第 6 步交�
       ]),
     });
     render(<OverviewPage />);
-    expect(await screen.findByTestId("overview-step-storyboard")).toHaveAttribute("data-line", "done");
-    expect(screen.getByTestId("overview-step-images")).toHaveAttribute("data-line", "done");
+    expect(await screen.findByTestId("overview-page")).toBeInTheDocument();
+    expect(screen.queryByTestId("overview-step-chain")).not.toBeInTheDocument();
+    expect(screen.getByTestId("overview-workflow-summary")).toHaveTextContent("跳过关键帧");
   });
 
   it("Step 6 交付与播放器: 默认导出不误报剪映黄条、最后路线禁用、并发防重与取消报错、滑块键盘、外部关粗剪无脱节、播放器单段覆写与焦点归还", async () => {

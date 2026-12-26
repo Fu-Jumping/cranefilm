@@ -109,7 +109,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           </div>
           <details className="text-xs text-muted-foreground" data-testid="error-boundary-details">
             <summary className="cursor-pointer select-none">{t("查看详情")}</summary>
-            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-background/60 p-2 font-mono text-[11px]">
+            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-background/60 p-2 font-mono text-xs">
               {detail || t("未知渲染异常")}
             </pre>
           </details>

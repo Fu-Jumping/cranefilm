@@ -560,12 +560,12 @@ describe("V6 Goal R1-C Part A 回归（U1-03..U1-16）", () => {
         <div>主体</div>
       </ProjectShell>,
     );
-    const recentBtn = screen.getByRole("button", { name: "最近项目" });
+    const recentBtn = screen.getByTestId("titlebar-project-menu-trigger");
     expect(recentBtn).toHaveAttribute("aria-haspopup", "menu");
     fireEvent.click(recentBtn);
-    expect(screen.getByTestId("recent-projects-menu")).toBeInTheDocument();
+    expect(screen.getByTestId("titlebar-project-menu")).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByTestId("recent-projects-menu")).toBeNull();
+    expect(screen.queryByTestId("titlebar-project-menu")).toBeNull();
     expect(document.activeElement).toBe(recentBtn);
     navView.unmount();
 

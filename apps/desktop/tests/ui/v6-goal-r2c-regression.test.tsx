@@ -1031,7 +1031,7 @@ describe("V6 Goal Audit Round 2 R2-C 专项回归", () => {
     expect(screen.queryByTestId("write-mode-menu")).not.toBeInTheDocument();
     badge.unmount();
 
-    // 3) OverviewPage: moreMenuOpen 在有顶层弹窗时按 Escape 不被穿透关闭
+    // 3) OverviewPage: 已移除重复「更多」菜单，体检弹窗在有顶层弹窗时不受额外穿透影响
     installDesktopStub({
       apiRequest: routingApiRequest([
         { method: "GET", path: "/api/settings/write-mode", respond: () => okBody({ mode: "approval" }) },
@@ -1048,11 +1048,8 @@ describe("V6 Goal Audit Round 2 R2-C 专项回归", () => {
         </div>
       </div>,
     );
-    const moreBtn = await screen.findByTestId("overview-more-btn");
-    fireEvent.click(moreBtn);
-    expect(screen.getByTestId("overview-more-menu")).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.getByTestId("overview-more-menu")).toBeInTheDocument();
+    await screen.findByTestId("overview-page");
+    expect(screen.queryByTestId("overview-more-btn")).toBeNull();
     ov.unmount();
   });
 

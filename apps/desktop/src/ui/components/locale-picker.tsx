@@ -120,6 +120,7 @@ export function LocalePicker({ placement, testId }: LocalePickerProps) {
         aria-haspopup="menu"
         aria-expanded={open}
         title={triggerTitle}
+        data-tip={triggerTitle}
         onClick={() => setOpen((prev) => !prev)}
       >
         <Languages aria-hidden size={placement === "titlebar" ? 15 : 18} strokeWidth={placement === "titlebar" ? 1.6 : 1.65} />

@@ -396,18 +396,18 @@ describe("UI-1A 审计返修专项回归", () => {
     installDesktopStub({ apiRequest: buildShellApi() });
     render(<App loadDocuments={async () => ({ documents: [] })} />);
 
-    expect(screen.getByTestId("sidebar-project-config")).toHaveAttribute("data-active", "false");
+    expect(screen.queryByTestId("sidebar-project-config")).toBeNull();
+    expect(screen.getByTestId("titlebar-project-config")).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByTestId("sidebar-settings")).toHaveAttribute("data-active", "false");
 
-    fireEvent.click(screen.getByTestId("sidebar-project-config"));
+    fireEvent.click(screen.getByTestId("titlebar-project-config"));
     expect(await screen.findByTestId("project-config-modal")).toBeInTheDocument();
-    expect(screen.getByTestId("sidebar-project-config")).toHaveAttribute("data-active", "true");
-    expect(screen.getByTestId("sidebar-project-config")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("titlebar-project-config")).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByTestId("sidebar-settings")).toHaveAttribute("data-active", "false");
 
     fireEvent.click(screen.getByTestId("project-config-close"));
     await waitFor(() => expect(screen.queryByTestId("project-config-modal")).toBeNull());
-    expect(screen.getByTestId("sidebar-project-config")).toHaveAttribute("data-active", "false");
+    expect(screen.getByTestId("titlebar-project-config")).toHaveAttribute("aria-expanded", "false");
 
     await act(async () => {
       window.location.hash = "#/app-settings";
@@ -415,7 +415,7 @@ describe("UI-1A 审计返修专项回归", () => {
     });
     expect(screen.getByTestId("sidebar-settings")).toHaveAttribute("data-active", "true");
     expect(screen.getByTestId("sidebar-settings")).toHaveAttribute("aria-current", "page");
-    expect(screen.getByTestId("sidebar-project-config")).toHaveAttribute("data-active", "false");
+    expect(screen.getByTestId("titlebar-project-config")).toHaveAttribute("aria-expanded", "false");
   });
 
   it("shell-status 排除 cancelled/abandoned/interrupted 任务，且切项目首帧立即复位旧计数", async () => {
@@ -525,14 +525,14 @@ describe("UI-1A 审计返修专项回归", () => {
       window.location.hash = "#/storyboard";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    fireEvent.click(screen.getByTestId("sidebar-project-config"));
+    fireEvent.click(screen.getByTestId("titlebar-project-config"));
     expect(await screen.findByTestId("project-config-modal")).toBeInTheDocument();
     const sidebarNav = screen.getByTestId("project-sidebar");
     const stepbarNav = screen.getByTestId("workflow-stepbar");
-    expect(sidebarNav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
-    expect(sidebarNav.querySelectorAll('[data-active="true"]')).toHaveLength(1);
+    expect(sidebarNav.querySelectorAll('[aria-current="page"]')).toHaveLength(0);
+    expect(sidebarNav.querySelectorAll('[data-active="true"]')).toHaveLength(0);
     expect(stepbarNav.querySelectorAll('[aria-current="page"]')).toHaveLength(0);
-    expect(screen.getByTestId("sidebar-project-config")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("titlebar-project-config")).toHaveAttribute("aria-expanded", "true");
 
     // 关闭后切到总览页再打开应用设置浮层，同样无双高亮
     fireEvent.click(screen.getByTestId("project-config-close"));

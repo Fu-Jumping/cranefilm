@@ -487,9 +487,8 @@ describe("D63 Wave 2 · 底部导航条 skipped 状态与总览页模式胶囊",
     installDesktopStub({ apiRequest: api });
     render(<OverviewPage />);
 
-    const step4 = await screen.findByTestId("overview-step-images");
-    expect(step4).toHaveAttribute("data-state", "skipped");
-    expect(step4).toHaveTextContent("已跳过");
+    expect(await screen.findByTestId("overview-page")).toBeInTheDocument();
+    expect(screen.queryByTestId("overview-step-chain")).not.toBeInTheDocument();
 
     const kfLamp = screen.getByTestId("shot-kf-lamp-shot-001");
     expect(kfLamp).toHaveClass("media-ico--skipped");

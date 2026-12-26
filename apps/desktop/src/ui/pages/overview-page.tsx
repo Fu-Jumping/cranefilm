@@ -1,9 +1,8 @@
-// V5-P1 项目总览（1:1 复刻 app-prototype/js/views/overview.js）：
-// 1. 暗房概览横幅 hero-band：片名 + 「N 场 · Ns」轻标签 + 一句话梗概（可去填写/改写），
-//    右侧无套卡四项大号指标（镜头 / 关键帧 / 视频 / 待处理）带极细进度条；
-// 2. flow-band 横向 7 步节点轴（1 策划 → 7 发布，无配音步）：完成绿勾、进行中青圈光晕 + 完成数、未开始暗灰圈；
-// 3. main-split 无缝双拼板：左「待处理」发丝线待办行（语义圆点标签 + 定位胶囊 + 简洁动作按钮），
-//    右「场次结构」零套卡场次树（场头进度条 + 六列对齐镜头行 + KF/VID 状态方块）。
+// 项目总览页：
+// 1. 暗房概览横幅 hero-band：片名 + 「N 场 · Ns」轻标签 + 一句话梗概（铅笔图标直达改写），
+//    右侧简洁四项 KPI（镜头 / 关键帧 / 视频 / 待处理），去除假满进度条与隐形占位条；
+// 2. 统一项目体检与左上状态微标（无异常时低调收起；有过期/提醒时左上如实显示「N 项待核对」）；
+// 3. main-split 双拼板：左「待处理」发丝线待办行，右「场次结构」场次树（已移除重复 7 步进度轴与重复「更多」菜单）。
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertTriangle,
@@ -13,10 +12,9 @@ import {
   Clock,
   Image as ImageIcon,
   MapPin,
-  MoreHorizontal,
+  Pencil,
   RefreshCw,
   ShieldCheck,
-  SkipForward,
   SlidersHorizontal,
   Video as VideoIcon,
   X,
@@ -26,13 +24,13 @@ import { ApiError, desktopClient } from "../lib/api-client.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import { USER_TEXT_ATTR, UserText } from "../components/user-text.js";
 import { ExternalHandoffButton } from "../components/workspace/external-handoff-button.js";
+import { ReadonlyBanner } from "../components/workspace/readonly-banner.js";
 import {
   normalizeProjectRootForCompare,
   PROJECT_FILES_CHANGED_EVENT,
 } from "../components/workspace/external-files-changed-banner.js";
 import type { ProjectFilesChangedEvent } from "../lib/desktop.js";
 import { useLocale } from "../lib/i18n.js";
-import { hasOpenModalDialog, isImeComposing } from "../lib/keyboard-guards.js";
 import { formatTimestamp } from "../lib/task-format.js";
 import {
   overviewGenerationClient,
@@ -43,12 +41,11 @@ import {
   type OverviewFreshnessItem,
   type OverviewPromptLintItem,
   type OverviewSceneNode,
-  type OverviewStepNode,
   type OverviewTodoItem,
 } from "../lib/overview-generation-client.js";
 import { navigate, type ProjectRoute, type RouteParams } from "../lib/router.js";
 import { getOpenSummary, setOpenSummary, subscribeOpenSummary } from "../lib/session-store.js";
-import { refreshShellStatus } from "../lib/shell-status.js";
+import { refreshShellStatus, useWriteMode } from "../lib/shell-status.js";
 
 type TodoFilterKind = "all" | "proposal" | "media" | "sync";
 
@@ -132,43 +129,6 @@ function todoActionLabel(todo: OverviewTodoItem): string {
   return "去处理";
 }
 
-type StepDisplayState = "done" | "active" | "idle" | "skipped";
-
-function stepState(step: OverviewStepNode): StepDisplayState {
-  if (step.status === "done") return "done";
-  if (step.status === "active") return "active";
-  if (step.status === "skipped") return "skipped";
-  return "idle";
-}
-
-function stepSubLabel(step: OverviewStepNode, state: StepDisplayState): string {
-  if (state === "done") return "已完成";
-  if (state === "skipped") return step.statusText !== "" ? step.statusText : "已跳过";
-  if (state === "active") return step.statusText !== "" && step.statusText !== "已完成" ? step.statusText : "进行中";
-  return step.statusText !== "" && step.statusText !== "未开始" ? step.statusText : "未开始";
-}
-
-function lineTone(states: readonly StepDisplayState[], index: number): "done" | "active" | "idle" {
-  let prevEffective: StepDisplayState | null = null;
-  for (let i = index; i >= 0; i -= 1) {
-    if (states[i] !== "skipped") {
-      prevEffective = states[i] ?? null;
-      break;
-    }
-  }
-  let nextEffective: StepDisplayState | null = null;
-  for (let i = index + 1; i < states.length; i += 1) {
-    if (states[i] !== "skipped") {
-      nextEffective = states[i] ?? null;
-      break;
-    }
-  }
-  if (prevEffective === null || nextEffective === null) return "idle";
-  if (prevEffective === "done" && (nextEffective === "done" || nextEffective === "active")) return "done";
-  if (prevEffective === "active" && nextEffective === "active") return "active";
-  return "idle";
-}
-
 type ShotNode = OverviewSceneNode["shots"][number];
 
 function mediaClass(status: ShotNode["kf"]): string {
@@ -238,6 +198,7 @@ function navigateToTarget(route: string, params?: Record<string, string>, extra?
 
 export function OverviewPage() {
   const effectiveLocale = useLocale();
+  const writeMode = useWriteMode();
   const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
   const projectRoot = summary?.projectRoot ?? "";
   const rootRef = useRef(projectRoot);
@@ -253,11 +214,9 @@ export function OverviewPage() {
   const [expandedScenes, setExpandedScenes] = useState<Set<string>>(() => new Set());
   const [highlightedShotId, setHighlightedShotId] = useState<string | null>(null);
   const [healthDialogOpen, setHealthDialogOpen] = useState(false);
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [diagExpanded, setDiagExpanded] = useState(false);
 
   const shotRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
-  const moreMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const healthBadgeRef = useRef<HTMLButtonElement | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoExpandedRef = useRef<string | null>(null);
@@ -290,7 +249,7 @@ export function OverviewPage() {
     setDashboard(null);
     setHealth(null);
     setHealthDialogOpen(false);
-    setMoreMenuOpen(false);
+    setDiagExpanded(false);
     setTodoFilter("all");
     setError(null);
     setLoading(true);
@@ -407,37 +366,6 @@ export function OverviewPage() {
       if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
     };
   }, [loadAll, projectRoot]);
-
-  useEffect(() => {
-    if (!moreMenuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (moreMenuRef.current && target instanceof Node && !moreMenuRef.current.contains(target)) {
-        setMoreMenuOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || isImeComposing(event) || hasOpenModalDialog()) return;
-      setMoreMenuOpen(false);
-      moreMenuBtnRef.current?.focus();
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [moreMenuOpen]);
-
-  const todoCounts = useMemo(() => {
-    const items = dashboard?.todos ?? [];
-    return {
-      all: items.length,
-      proposal: items.filter((item) => item.kind === "proposal").length,
-      media: items.filter((item) => item.kind === "media").length,
-      sync: items.filter((item) => item.kind === "sync").length,
-    };
-  }, [dashboard]);
 
   const filteredTodos = useMemo(() => {
     const items = dashboard?.todos ?? [];
@@ -560,10 +488,34 @@ export function OverviewPage() {
 
   const kfPct = dashboard.keyframes.total > 0 ? Math.round((dashboard.keyframes.ready / dashboard.keyframes.total) * 100) : 0;
   const vidPct = dashboard.videos.total > 0 ? Math.round((dashboard.videos.ready / dashboard.videos.total) * 100) : 0;
-  const shotPct = dashboard.shotCount > 0 ? 100 : 0;
-  const visibleSteps: OverviewStepNode[] = dashboard.steps.slice(0, 7);
   const hasTodos = dashboard.todos.length > 0;
   const logline = dashboard.logline.trim();
+  const diag = summarizeDiagnostics(dashboard);
+  const diagTotal = diag.errorCount + diag.warningCount + diag.staleCount;
+  const badgeToneClass =
+    health !== null && (health.status === "attention" || diagTotal > 0)
+      ? "is-attention"
+      : health?.status === "fixed"
+        ? "is-fixed"
+        : "";
+  const badgeText =
+    health === null
+      ? ""
+      : health.status === "ok" && diagTotal > 0
+        ? `${diagTotal} 项待核对`
+        : health.summaryText;
+  const nextCtaLabel = dashboard.nextAction.label.trim().length > 0
+    ? `继续：${dashboard.nextAction.label}`
+    : "继续";
+  const allDiagRows: Array<
+    | { kind: "lint"; key: string; item: OverviewPromptLintItem }
+    | { kind: "fresh"; key: string; item: OverviewFreshnessItem }
+  > = [
+    ...diag.lintItems.map((item, idx) => ({ kind: "lint" as const, key: `lint-${item.code}-${idx}`, item })),
+    ...diag.freshnessItems.map((item, idx) => ({ kind: "fresh" as const, key: `fresh-${idx}`, item })),
+  ];
+  const visibleDiagRows = diagExpanded ? allDiagRows : allDiagRows.slice(0, 3);
+  const hiddenDiagCount = Math.max(0, allDiagRows.length - visibleDiagRows.length);
 
   return (
     <section className="pg-overview" data-testid="overview-page">
@@ -573,13 +525,13 @@ export function OverviewPage() {
             <button
               ref={healthBadgeRef}
               type="button"
-              className={`health-micro-badge ${health.status === "fixed" ? "is-fixed" : health.status === "attention" ? "is-attention" : ""}`}
+              className={`health-micro-badge ${badgeToneClass}`}
               data-testid="overview-health-badge"
               onClick={() => setHealthDialogOpen(true)}
               title="查看自检明细"
             >
               <span className="dot" aria-hidden="true" />
-              <span>{health.summaryText}</span>
+              <span>{badgeText}</span>
             </button>
           )}
         </div>
@@ -597,93 +549,22 @@ export function OverviewPage() {
               <RefreshCw size={15} />
             </button>
           </div>
-          <div className="ws-more" ref={moreMenuRef}>
-            <button
-              ref={moreMenuBtnRef}
-              type="button"
-              className="btn btn-icon"
-              aria-label="更多"
-              title="更多"
-              aria-expanded={moreMenuOpen}
-              aria-haspopup="menu"
-              data-testid="overview-more-btn"
-              onClick={() => setMoreMenuOpen((prev) => !prev)}
-            >
-              <MoreHorizontal size={15} />
-            </button>
-            {moreMenuOpen && (
-              <div
-                role="menu"
-                aria-label="更多操作"
-                data-testid="overview-more-menu"
-                className="popover-menu popover-menu--wide"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="overview-more-review"
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    navigate("review");
-                  }}
-                >
-                  <span>集中审核</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="overview-more-generation"
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    navigateToTarget("generation", { tab: "pick" });
-                  }}
-                >
-                  <span>暗房选片</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="overview-more-config"
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    navigate("project-config");
-                  }}
-                >
-                  <span>项目配置</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="overview-more-collab"
-                  className="menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    navigate("project-config", { tab: "collab" });
-                  }}
-                >
-                  <span>外部 AI 协作</span>
-                </button>
-              </div>
-            )}
-          </div>
           <ExternalHandoffButton target="overview" testId="overview-handoff-btn" />
           <button
             type="button"
             className="btn btn-primary"
             data-testid="overview-next-cta"
-            title={dashboard.nextAction.label}
+            title={nextCtaLabel}
             onClick={() => navigateToTarget(dashboard.nextAction.route, dashboard.nextAction.params)}
           >
-            <span>继续</span>
+            <span>{nextCtaLabel}</span>
             <ArrowRight size={13} />
           </button>
         </div>
       </div>
 
       <div className="overview-main">
+        {writeMode === "readonly" && <ReadonlyBanner canExport={false} testId="overview-readonly-banner" />}
         {error !== null && (
           <div
             role="alert"
@@ -757,11 +638,11 @@ export function OverviewPage() {
                   type="button"
                   className="btn btn-icon-sm logline-edit-btn"
                   aria-label="编辑梗概"
-                  title="编辑"
+                  title="编辑梗概"
                   data-testid="overview-edit-planning"
                   onClick={() => navigate("planning")}
                 >
-                  <SlidersHorizontal size={12} />
+                  <Pencil size={12} />
                 </button>
               ) : (
                 <button
@@ -780,12 +661,6 @@ export function OverviewPage() {
             <div className="kpi-item" data-testid="overview-kpi-shots">
               <span className="kpi-lbl">镜头</span>
               <span className="kpi-val">{dashboard.shotCount}</span>
-              <div className="kpi-bar">
-                <div
-                  className="kpi-bar-fill kpi-bar-fill--green"
-                  style={{ inlineSize: `${shotPct}%`, display: shotPct === 0 ? "none" : "block" }}
-                />
-              </div>
             </div>
             <div className="kpi-item" data-testid="overview-kpi-kf">
               <span className="kpi-lbl">关键帧</span>
@@ -830,70 +705,33 @@ export function OverviewPage() {
               <span className={`kpi-val ${hasTodos ? "kpi-val--warn" : dashboard.shotCount > 0 ? "kpi-val--ok" : ""}`}>
                 {dashboard.todos.length}
               </span>
-              <div className="kpi-bar" aria-hidden="true" style={{ opacity: 0 }} />
             </div>
           </div>
         </section>
 
-        <section className="flow-band" aria-label="全片 7 步创作进度" data-testid="overview-step-chain">
-          <div className="flow-track">
-            <div className="stepper-main">
-              {(() => {
-                const visibleStates = visibleSteps.map((s) => stepState(s));
-                return visibleSteps.map((step, index) => {
-                  const state = visibleStates[index]!;
-                  const tone = lineTone(visibleStates, index);
-                  return (
-                    <button
-                      key={step.key}
-                      type="button"
-                      className="step-item"
-                      data-state={state}
-                      data-step={step.key}
-                      {...(index < visibleSteps.length - 1 ? { "data-line": tone } : {})}
-                      title={step.title}
-                      data-testid={`overview-step-${step.key}`}
-                      onClick={() => navigate(step.route)}
-                    >
-                      <span className="step-dot" aria-hidden="true">
-                        {state === "done" ? (
-                          <Check size={13} strokeWidth={2.6} />
-                        ) : state === "active" ? (
-                          <span className="step-dot__core" />
-                        ) : state === "skipped" ? (
-                          <SkipForward size={12} strokeWidth={2.2} />
-                        ) : null}
-                      </span>
-                      <span className="step-label">{step.title}</span>
-                      <span className="step-sub">{stepSubLabel(step, state)}</span>
-                    </button>
-                  );
-                });
-              })()}
-            </div>
-          </div>
-        </section>
-
-        {(() => {
-          const diag = summarizeDiagnostics(dashboard);
-          if (!diag.visible) return null;
-          const totalCount = diag.errorCount + diag.warningCount + diag.staleCount;
-          return (
-            <section className="diag-band" aria-label="项目体检" data-testid="overview-diagnostics-panel">
-              <div className="diag-band__head">
-                <div className="diag-band__title-wrap">
-                  {totalCount === 0 ? (
-                    <ShieldCheck size={15} className="diag-ico diag-ico--ok" aria-hidden="true" />
-                  ) : (
-                    <AlertTriangle size={15} className="diag-ico diag-ico--warn" aria-hidden="true" />
-                  )}
-                  <h2 className="diag-band__title">项目体检</h2>
-                  {totalCount > 0 && (
-                    <span className="diag-band__counts" data-testid="overview-diagnostics-counts">
-                      {`错误 ${diag.errorCount} · 提醒 ${diag.warningCount} · 过期 ${diag.staleCount}`}
-                    </span>
-                  )}
-                </div>
+        {diag.visible && (
+          <section
+            className={`diag-band ${diagTotal === 0 ? "diag-band--compact" : ""}`}
+            aria-label="项目体检"
+            data-testid="overview-diagnostics-panel"
+          >
+            <div className="diag-band__head">
+              <div className="diag-band__title-wrap">
+                {diagTotal === 0 ? (
+                  <ShieldCheck size={15} className="diag-ico diag-ico--ok" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle size={15} className="diag-ico diag-ico--warn" aria-hidden="true" />
+                )}
+                <h2 className="diag-band__title">项目体检</h2>
+                {diagTotal > 0 ? (
+                  <span className="diag-band__counts" data-testid="overview-diagnostics-counts">
+                    {`错误 ${diag.errorCount} · 提醒 ${diag.warningCount} · 过期 ${diag.staleCount}`}
+                  </span>
+                ) : (
+                  <span className="diag-band__counts">无待核对提醒</span>
+                )}
+              </div>
+              <div className="diag-band__actions">
                 {dashboard.workflowProfile && (
                   <button
                     type="button"
@@ -916,13 +754,16 @@ export function OverviewPage() {
                   </button>
                 )}
               </div>
-              {totalCount > 0 && (
-                <div className="diag-list" data-testid="overview-diagnostics-list">
-                  {diag.lintItems.map((item, idx) => {
-                    const jumpLabel = diagnosticJumpLabel(item.route, item.shotId);
+            </div>
+            {diagTotal > 0 && (
+              <div className="diag-list" data-testid="overview-diagnostics-list">
+                {visibleDiagRows.map((row) => {
+                  const jumpLabel = diagnosticJumpLabel(row.item.route, row.item.shotId);
+                  if (row.kind === "lint") {
+                    const item = row.item;
                     return (
                       <div
-                        key={`lint-${item.code}-${idx}`}
+                        key={row.key}
                         className={`diag-row diag-row--${item.severity}`}
                         data-testid="overview-diagnostic-lint-item"
                       >
@@ -946,42 +787,50 @@ export function OverviewPage() {
                         )}
                       </div>
                     );
-                  })}
-                  {diag.freshnessItems.map((item, idx) => {
-                    const jumpLabel = diagnosticJumpLabel(item.route, item.shotId);
-                    return (
-                      <div
-                        key={`fresh-${idx}`}
-                        className="diag-row diag-row--stale"
-                        data-testid="overview-diagnostic-freshness-item"
-                      >
-                        <span className="diag-badge diag-badge--stale">
-                          <Clock size={11} aria-hidden="true" />
-                          过期
-                        </span>
-                        <div className="diag-row__body">
-                          <strong className="diag-row__target">{item.targetLabel ?? "下游文档"}</strong>
-                          <span className="diag-row__msg">{item.reason}</span>
-                        </div>
-                        {jumpLabel !== null && (
-                          <button
-                            type="button"
-                            className="btn btn-soft btn-sm diag-jump-btn"
-                            data-testid="overview-diagnostic-jump"
-                            onClick={() => navigateToTarget(item.route, item.params, { shotId: item.shotId })}
-                          >
-                            {jumpLabel}
-                            <ArrowRight size={12} aria-hidden="true" />
-                          </button>
-                        )}
+                  }
+                  const item = row.item;
+                  return (
+                    <div
+                      key={row.key}
+                      className="diag-row diag-row--stale"
+                      data-testid="overview-diagnostic-freshness-item"
+                    >
+                      <span className="diag-badge diag-badge--stale">
+                        <Clock size={11} aria-hidden="true" />
+                        过期
+                      </span>
+                      <div className="diag-row__body">
+                        <strong className="diag-row__target">{item.targetLabel ?? "下游文档"}</strong>
+                        <span className="diag-row__msg">{item.reason}</span>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          );
-        })()}
+                      {jumpLabel !== null && (
+                        <button
+                          type="button"
+                          className="btn btn-soft btn-sm diag-jump-btn"
+                          data-testid="overview-diagnostic-jump"
+                          onClick={() => navigateToTarget(item.route, item.params, { shotId: item.shotId })}
+                        >
+                          {jumpLabel}
+                          <ArrowRight size={12} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {allDiagRows.length > 3 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft diag-toggle-more"
+                    data-testid="overview-diagnostics-toggle"
+                    onClick={() => setDiagExpanded((prev) => !prev)}
+                  >
+                    {diagExpanded ? "收起明细" : `展开其余 ${hiddenDiagCount} 项`}
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        )}
 
         <div className="main-split">
           <section className="pane-left" aria-label="待处理">
@@ -1092,14 +941,7 @@ export function OverviewPage() {
               <h2 className="pane-title">
                 场次结构
                 <span className="count-sub" data-testid="overview-scene-count">
-                  {dashboard.scenes.length === 0 ? (
-                    "0 场"
-                  ) : (
-                    <span className="meta-pair">
-                      <span>{dashboard.sceneCount} 场</span>
-                      <span>{dashboard.shotCount} 镜</span>
-                    </span>
-                  )}
+                  {dashboard.scenes.length === 0 ? "0 场" : `${dashboard.sceneCount} 场`}
                 </span>
               </h2>
               <div className="nav-step-cluster" hidden={dashboard.scenes.length === 0}>
@@ -1161,9 +1003,11 @@ export function OverviewPage() {
                           <span className="scene-tag">{sceneTag(scene.number)}</span>
                           <UserText as="span" className="scene-name">{scene.title}</UserText>
                           <span className="scene-right">
-                            <span className="mini-progress" title={`就绪度 ${pct}%`}>
-                              <span className="mini-progress__fill" style={{ inlineSize: `${pct}%` }} />
-                            </span>
+                            {pct > 0 && (
+                              <span className="mini-progress" title={`就绪度 ${pct}%`}>
+                                <span className="mini-progress__fill" style={{ inlineSize: `${pct}%` }} />
+                              </span>
+                            )}
                             <span className="scene-count">{total} 镜</span>
                           </span>
                         </button>
@@ -1253,8 +1097,16 @@ export function OverviewPage() {
             </div>
             <div className="wb-dialog-body">
               <p className="ws-muted" data-testid="overview-health-meta">
-                {health.checkedAt ? formatTimestamp(health.checkedAt, effectiveLocale) : ""} · {WRITE_MODE_CN_LABELS[health.writeMode] ?? health.writeMode} · {health.summaryText}
+                {health.checkedAt ? formatTimestamp(health.checkedAt, effectiveLocale) : ""} · {WRITE_MODE_CN_LABELS[health.writeMode] ?? health.writeMode} · {badgeText}
               </p>
+              {diagTotal > 0 && (
+                <div>
+                  <p className="field-label">时效与提示词提醒</p>
+                  <p className="ws-muted">
+                    {`另有 ${diagTotal} 项待核对提醒（错误 ${diag.errorCount} · 提醒 ${diag.warningCount} · 过期 ${diag.staleCount}），详见项目体检面板。`}
+                  </p>
+                </div>
+              )}
               {health.details.autoFixedItems.length > 0 && (
                 <div>
                   <p className="field-label">已自动补齐</p>

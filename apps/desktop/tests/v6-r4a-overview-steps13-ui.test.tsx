@@ -353,13 +353,8 @@ describe("Batch 4 Line 4A UI 回归（F-P1-10/13/14/16, F-P2-05/06/07）", () =>
     const user = userEvent.setup();
     render(<OverviewPage />);
 
-    const moreBtn = await screen.findByTestId("overview-more-btn");
-    await user.click(moreBtn);
-    expect(screen.getByTestId("overview-more-menu")).toBeInTheDocument();
-    expect(window.location.hash).not.toBe("#/review");
-
-    await user.click(screen.getByTestId("overview-more-review"));
-    expect(window.location.hash).toBe("#/review");
+    expect(await screen.findByTestId("overview-diagnostics-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("overview-more-btn")).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId("overview-diagnostic-jump"));
     expect(window.location.hash).toBe("#/generation");
