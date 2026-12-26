@@ -5,7 +5,7 @@
 // - 局部裁切、设为定妆（0 额度）、指派关键帧/镜头；
 // - 项目内自由创作台（生图 + 无声生视频，65 模型目录 + 切换降级拦截 + 有序槽位重排联动占位符）。
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArchiveRestore, ArrowRight, Copy, FileText, FolderInput, FolderOpen, FolderSearch, Images, Pencil, RefreshCw, RotateCcw, Trash2, Upload, X } from "lucide-react";
+import { ArchiveRestore, ArrowRight, ChevronDown, Copy, FileText, FolderInput, FolderOpen, FolderSearch, Images, Pencil, Plus, RefreshCw, RotateCcw, Trash2, Upload, X } from "lucide-react";
 import { GenerationExtensionSlot } from "../../components/extensions/generation-extension-slot.js";
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
 import { SurfaceHeader, Zone } from "../../components/surface.js";
@@ -16,10 +16,11 @@ import {
   normalizeProjectRootForCompare,
   PROJECT_FILES_CHANGED_EVENT,
 } from "../../components/workspace/external-files-changed-banner.js";
+import { ReadonlyBanner } from "../../components/workspace/readonly-banner.js";
 import { ApiError } from "../../lib/api-client.js";
 import { getDesktopBridge, type ProjectFilesChangedEvent } from "../../lib/desktop.js";
 import { useLocale } from "../../lib/i18n.js";
-import { hasOpenModalDialog } from "../../lib/keyboard-guards.js";
+import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { copyTextToClipboard, promptClient } from "../../lib/prompt-client.js";
 import { navigate } from "../../lib/router.js";
@@ -51,7 +52,7 @@ const FILTER_TABS: ReadonlyArray<{ id: ReferenceFilterTab; label: string }> = [
 ];
 
 const EMPTY_FILTER_COPY: Record<ReferenceFilterTab, string> = {
-  all: "拖入或粘贴图片",
+  all: "暂无参考素材",
   external: "暂无外部原图",
   freeform_gen: "暂无自生素材",
   unreferenced: "暂无未引用素材",
@@ -209,13 +210,21 @@ export function LibraryPage() {
   const [relinkFolderOpen, setRelinkFolderOpen] = useState(false);
   const [relinkFolderPath, setRelinkFolderPath] = useState("");
   const [ingestBarOpen, setIngestBarOpen] = useState(false);
+  const [ingestMode, setIngestMode] = useState<"batch" | "files">("batch");
   const [ingestDirPath, setIngestDirPath] = useState("");
   const [ingestCategory, setIngestCategory] = useState<"auto" | "character" | "scene" | "prop" | "style" | "transition">("auto");
+  const [ingestEnableVariants, setIngestEnableVariants] = useState(true);
+  const [ingestTarget, setIngestTarget] = useState("");
+  const [ingestFilesList, setIngestFilesList] = useState<string[]>([]);
+  const [ingestManualPathInput, setIngestManualPathInput] = useState("");
   const [ingestPlatform, setIngestPlatform] = useState("");
   const [ingestModel, setIngestModel] = useState("");
   const [ingestPrompt, setIngestPrompt] = useState("");
   const [ingestNote, setIngestNote] = useState("");
   const [ingestSkipDuplicates, setIngestSkipDuplicates] = useState(false);
+  const [maintenanceMenuOpen, setMaintenanceMenuOpen] = useState(false);
+  const maintenanceMenuRef = useRef<HTMLDivElement | null>(null);
+  const maintenanceBtnRef = useRef<HTMLButtonElement | null>(null);
   const [recentBatchIngest, setRecentBatchIngest] = useState<{
     importedCount: number;
     items: Array<{ target: string; category: string; subtag?: string; relativePath: string }>;
@@ -236,14 +245,42 @@ export function LibraryPage() {
   const importFilesRef = useRef<(files: FileList | File[]) => Promise<void>>(async () => undefined);
 
   const resetIngestBarForm = useCallback((): void => {
+    setIngestMode("batch");
     setIngestDirPath("");
     setIngestCategory("auto");
+    setIngestEnableVariants(true);
+    setIngestTarget("");
+    setIngestFilesList([]);
+    setIngestManualPathInput("");
     setIngestPlatform("");
     setIngestModel("");
     setIngestPrompt("");
     setIngestNote("");
     setIngestSkipDuplicates(false);
   }, []);
+
+  useEffect(() => {
+    if (!maintenanceMenuOpen) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target;
+      if (maintenanceMenuRef.current && target instanceof Node && !maintenanceMenuRef.current.contains(target)) {
+        setMaintenanceMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (isImeComposing(event) || hasOpenModalDialog()) return;
+      if (event.key === "Escape") {
+        setMaintenanceMenuOpen(false);
+        maintenanceBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [maintenanceMenuOpen]);
 
   const closeIngestBar = useCallback((): void => {
     setIngestBarOpen(false);
@@ -323,6 +360,7 @@ export function LibraryPage() {
     setMetaEditTarget(null);
     setRelinkFolderOpen(false);
     setIngestBarOpen(false);
+    setMaintenanceMenuOpen(false);
     setBusyAction(false);
     setDialogError(null);
     setError(null);
@@ -698,8 +736,37 @@ export function LibraryPage() {
     }
   };
 
+  const handlePickIngestFiles = async (): Promise<void> => {
+    if (isReadOnly || busyAction) return;
+    const startedRoot = rootRef.current;
+    setError(null);
+    try {
+      const picked = await getDesktopBridge().selectFiles?.();
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      if (picked && picked.length > 0) setIngestFilesList(picked);
+    } catch {
+      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+      setError("无法打开选择器，请手动输入路径");
+    }
+  };
+
+  const handleAddManualIngestPath = (): void => {
+    const trimmed = ingestManualPathInput.trim();
+    if (!trimmed) return;
+    setIngestFilesList((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
+    setIngestManualPathInput("");
+  };
+
+  const effectiveIngestFiles = (() => {
+    const manual = ingestManualPathInput.trim();
+    if (!manual || ingestFilesList.includes(manual)) return ingestFilesList;
+    return [...ingestFilesList, manual];
+  })();
+
   const handleBatchIngest = async (): Promise<void> => {
-    if (isReadOnly || !ingestDirPath.trim() || actionLockRef.current) return;
+    if (isReadOnly || actionLockRef.current) return;
+    if (ingestMode === "batch" && !ingestDirPath.trim()) return;
+    if (ingestMode === "files" && (!ingestTarget.trim() || effectiveIngestFiles.length === 0)) return;
     const startedRoot = rootRef.current;
     actionLockRef.current = true;
     setBusyAction(true);
@@ -710,16 +777,38 @@ export function LibraryPage() {
       const trimmedModel = ingestModel.trim();
       const trimmedPrompt = ingestPrompt.trim();
       const trimmedNote = ingestNote.trim();
-      const res = await referencesClient.ingestMedia({
-        mode: "batch",
-        sourceDir: ingestDirPath.trim(),
-        category: ingestCategory,
-        enable: true,
-        ...(ingestSkipDuplicates ? { skipDuplicates: true } : {}),
+      const optionalProvenance = {
         ...(trimmedPlatform ? { platform: trimmedPlatform } : {}),
         ...(trimmedModel ? { model: trimmedModel } : {}),
         ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
         ...(trimmedNote ? { note: trimmedNote } : {}),
+      };
+      if (ingestMode === "files") {
+        const res = await referencesClient.ingestMedia({
+          mode: "files",
+          targets: [ingestTarget.trim()],
+          files: effectiveIngestFiles,
+          ...optionalProvenance,
+        });
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        const targetLabel = ingestTarget.trim();
+        closeIngestBar();
+        setRecentBatchIngest(
+          res.importedCount > 0 ? { importedCount: res.importedCount, items: [] } : null,
+        );
+        setNotice(`已导入 ${res.importedCount} 个素材至「${targetLabel}」`);
+        await loadLibrary(filterRef.current);
+        if (!mountedRef.current || rootRef.current !== startedRoot) return;
+        refreshShellStatus();
+        return;
+      }
+      const res = await referencesClient.ingestMedia({
+        mode: "batch",
+        sourceDir: ingestDirPath.trim(),
+        category: ingestCategory,
+        enable: ingestEnableVariants,
+        ...(ingestSkipDuplicates ? { skipDuplicates: true } : {}),
+        ...optionalProvenance,
       });
       if (!mountedRef.current || rootRef.current !== startedRoot) return;
       const rawWithItems = res as unknown as {
@@ -733,7 +822,7 @@ export function LibraryPage() {
           : null,
       );
       setNotice(
-        `已导入 ${res.importedCount} 个素材至暗房${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}${res.skippedDuplicateCount && res.skippedDuplicateCount > 0 ? `，去重跳过 ${res.skippedDuplicateCount} 个` : ""}`,
+        `已导入 ${res.importedCount} 个素材至选片与任务${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}${res.skippedDuplicateCount && res.skippedDuplicateCount > 0 ? `，去重跳过 ${res.skippedDuplicateCount} 个` : ""}`,
       );
       await loadLibrary(filterRef.current);
       if (!mountedRef.current || rootRef.current !== startedRoot) return;
@@ -1137,12 +1226,83 @@ export function LibraryPage() {
                 }
               }}
             />
+            <div className="library-maint-menu-wrap" ref={maintenanceMenuRef}>
+              <button
+                ref={maintenanceBtnRef}
+                type="button"
+                data-testid="library-maintenance-menu-btn"
+                aria-haspopup="menu"
+                aria-expanded={maintenanceMenuOpen}
+                aria-label="维护"
+                title="维护工具（重连丢图、清理旧图、回收站）"
+                onClick={() => setMaintenanceMenuOpen((v) => !v)}
+                className="wb-btn-chip"
+              >
+                <span>维护</span>
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+              </button>
+              {maintenanceMenuOpen ? (
+                <div
+                  role="menu"
+                  aria-label="素材维护操作"
+                  data-testid="library-maintenance-menu"
+                  className="library-maint-menu"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isReadOnly}
+                    aria-label="重连丢图"
+                    data-testid="library-relink-btn"
+                    onClick={() => {
+                      setMaintenanceMenuOpen(false);
+                      setRelinkFolderOpen((v) => !v);
+                    }}
+                    className="library-maint-menu-item"
+                  >
+                    <FolderSearch className="h-3.5 w-3.5" aria-hidden />
+                    <span>重连丢图</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isReadOnly}
+                    aria-label="清理旧图"
+                    data-testid="library-clean-btn"
+                    onClick={() => {
+                      setMaintenanceMenuOpen(false);
+                      setDialogError(null);
+                      setCleanDialogOpen(true);
+                    }}
+                    className="library-maint-menu-item"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                    <span>清理旧图</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="library-trash-btn"
+                    aria-label="回收站"
+                    onClick={() => {
+                      setMaintenanceMenuOpen(false);
+                      openTrashDialog();
+                    }}
+                    className="library-maint-menu-item"
+                  >
+                    <ArchiveRestore className="h-3.5 w-3.5" aria-hidden />
+                    <span>回收站</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
             <button
               type="button"
               data-testid="library-media-ingest"
               disabled={isReadOnly}
-              title="批量导入目录"
-              aria-label="批量导入"
+              aria-expanded={ingestBarOpen}
+              title="统一导入素材（支持按目录、按文件、多视角与添加参考图）"
+              aria-label="导入素材"
               onClick={() => {
                 if (ingestBarOpen) {
                   closeIngestBar();
@@ -1150,57 +1310,10 @@ export function LibraryPage() {
                   setIngestBarOpen(true);
                 }
               }}
-              className="wb-btn-chip"
-            >
-              <FolderInput className="h-3.5 w-3.5" aria-hidden />
-              <span>批量导入</span>
-            </button>
-            <button
-              type="button"
-              disabled={isReadOnly}
-              title="重连原图"
-              aria-label="重连原图"
-              onClick={() => setRelinkFolderOpen((v) => !v)}
-              className="wb-btn-chip"
-            >
-              <FolderSearch className="h-3.5 w-3.5" aria-hidden />
-              <span>重连</span>
-            </button>
-            <button
-              type="button"
-              disabled={isReadOnly}
-              title="清理孤立文件"
-              aria-label="清理孤立文件"
-              onClick={() => {
-                setDialogError(null);
-                setCleanDialogOpen(true);
-              }}
-              className="wb-btn-chip"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden />
-              <span>清理</span>
-            </button>
-            <button
-              type="button"
-              data-testid="library-trash-btn"
-              title="回收站"
-              aria-label="回收站"
-              onClick={openTrashDialog}
-              className="wb-btn-chip"
-            >
-              <ArchiveRestore className="h-3.5 w-3.5" aria-hidden />
-              <span>回收站</span>
-            </button>
-            <button
-              type="button"
-              disabled={isReadOnly || busyAction}
-              title="导入参考图片"
-              aria-label="导入参考图片"
-              onClick={() => void handleNativeSelect()}
               className={!hasPrimaryOverride ? "wb-btn-chip is-primary" : "wb-btn-chip"}
             >
-              <Upload className="h-3.5 w-3.5" aria-hidden />
-              <span>导入</span>
+              <FolderInput className="h-3.5 w-3.5" aria-hidden />
+              <span>导入素材</span>
             </button>
             <GenerationExtensionSlot
               slotId="library-freeform"
@@ -1226,13 +1339,7 @@ export function LibraryPage() {
       />
 
       {isReadOnly ? (
-        <p
-          role="status"
-          data-testid="library-readonly-banner"
-          className="rounded-[var(--radius-control)] border border-[var(--wb-warn)] bg-[var(--wb-warn-wash)] px-3 py-2 text-[12px] text-[var(--wb-warn)]"
-        >
-          只读模式：仅可查看，不可修改
-        </p>
+        <ReadonlyBanner canExport={false} testId="library-readonly-banner" />
       ) : null}
       {notice ? (
         <p role="status" className="rounded-[var(--radius-control)] border border-[var(--wb-hairline-strong)] bg-[var(--wb-panel)] px-3 py-2 text-[12px] text-[var(--wb-ink)]">
@@ -1263,11 +1370,11 @@ export function LibraryPage() {
           <button
             type="button"
             data-testid="library-goto-darkroom"
-            title="前往暗房选片"
+            title="前往选片与任务"
             onClick={() => navigate("generation")}
             className="wb-btn-chip"
           >
-            <span>去暗房</span>
+            <span>去选片与任务</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden />
           </button>
         </div>
@@ -1275,53 +1382,221 @@ export function LibraryPage() {
 
       {ingestBarOpen ? (
         <div className="library-relink-bar flex-col items-stretch gap-2 text-[12px]" data-testid="library-ingest-bar">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="wb-seg-pill" role="tablist" aria-label="导入方式">
+              <button
+                type="button"
+                role="tab"
+                data-testid="library-ingest-mode-batch"
+                aria-selected={ingestMode === "batch"}
+                disabled={busyAction}
+                onClick={() => setIngestMode("batch")}
+              >
+                按目录批量
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-testid="library-ingest-mode-files"
+                aria-selected={ingestMode === "files"}
+                disabled={busyAction}
+                onClick={() => setIngestMode("files")}
+              >
+                按文件导入
+              </button>
+            </div>
             <button
               type="button"
-              data-testid="library-ingest-select-dir"
+              data-testid="library-import-ref-images"
               disabled={isReadOnly || busyAction}
-              title="选择本地目录"
-              onClick={() => {
-                const startedRoot = rootRef.current;
-                void (async () => {
-                  try {
-                    const picked = await getDesktopBridge().selectDirectory?.();
-                    if (!mountedRef.current || rootRef.current !== startedRoot) return;
-                    if (picked && picked.trim().length > 0) setIngestDirPath(picked.trim());
-                  } catch {
-                    if (!mountedRef.current || rootRef.current !== startedRoot) return;
-                    setError("无法打开选择器，请手动输入路径");
-                  }
-                })();
-              }}
+              title="直接将图片添加为本项目的参考原图"
+              onClick={() => void handleNativeSelect()}
               className="wb-btn-chip"
             >
-              <FolderOpen className="h-3.5 w-3.5" aria-hidden />
-              <span>选目录</span>
+              <Upload className="h-3.5 w-3.5" aria-hidden />
+              <span>直接添加参考图</span>
             </button>
-            <input
-              type="text"
-              data-testid="library-ingest-dir-input"
-              value={ingestDirPath}
-              onChange={(e) => setIngestDirPath(e.target.value)}
-              placeholder="选择目录路径"
-              className="wb-input min-w-0 flex-1"
-            />
-            <select
-              aria-label="批量导入分类"
-              className="wb-select h-7 text-[11.5px]"
-              data-testid="library-ingest-category"
-              value={ingestCategory}
-              onChange={(e) => setIngestCategory(e.target.value as typeof ingestCategory)}
-            >
-              <option value="auto">自动识别</option>
-              <option value="character">角色三视图</option>
-              <option value="scene">场景参考图</option>
-              <option value="prop">道具图</option>
-              <option value="style">风格</option>
-              <option value="transition">衔接帧</option>
-            </select>
-            <div className="flex justify-end gap-2">
+          </div>
+
+          {ingestMode === "batch" ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="library-ingest-select-dir"
+                disabled={isReadOnly || busyAction}
+                title="选择本地目录"
+                onClick={() => {
+                  const startedRoot = rootRef.current;
+                  void (async () => {
+                    try {
+                      const picked = await getDesktopBridge().selectDirectory?.();
+                      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+                      if (picked && picked.trim().length > 0) setIngestDirPath(picked.trim());
+                    } catch {
+                      if (!mountedRef.current || rootRef.current !== startedRoot) return;
+                      setError("无法打开选择器，请手动输入路径");
+                    }
+                  })();
+                }}
+                className="wb-btn-chip"
+              >
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden />
+                <span>选目录</span>
+              </button>
+              <input
+                type="text"
+                data-testid="library-ingest-dir-input"
+                value={ingestDirPath}
+                onChange={(e) => setIngestDirPath(e.target.value)}
+                placeholder="选择目录路径"
+                className="wb-input min-w-0 flex-1"
+              />
+              <select
+                aria-label="批量导入分类"
+                className="wb-select h-7 text-[12px]"
+                data-testid="library-ingest-category"
+                value={ingestCategory}
+                onChange={(e) => setIngestCategory(e.target.value as typeof ingestCategory)}
+              >
+                <option value="auto">自动识别</option>
+                <option value="character">角色三视图</option>
+                <option value="scene">场景参考图</option>
+                <option value="prop">道具图</option>
+                <option value="style">风格</option>
+                <option value="transition">衔接帧</option>
+              </select>
+              <label className="flex items-center gap-1.5 text-[var(--wb-ink-2)] whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={ingestEnableVariants}
+                  data-testid="library-ingest-enable"
+                  onChange={(e) => setIngestEnableVariants(e.target.checked)}
+                />
+                <span>同时启用多视角</span>
+              </label>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  data-testid="library-ingest-target-input"
+                  value={ingestTarget}
+                  onChange={(e) => setIngestTarget(e.target.value)}
+                  placeholder="目标位置（如 镜头-001/关键帧-01）"
+                  className="wb-input min-w-[200px] flex-1"
+                />
+                <button
+                  type="button"
+                  data-testid="library-ingest-pick-files"
+                  disabled={isReadOnly || busyAction}
+                  onClick={() => void handlePickIngestFiles()}
+                  className="wb-btn-chip"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden />
+                  <span>选文件</span>
+                </button>
+                <span className="text-[12px] text-[var(--wb-ink-2)]">
+                  {effectiveIngestFiles.length > 0 ? `已选 ${effectiveIngestFiles.length} 个` : "未选文件"}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  data-testid="library-ingest-file-path-input"
+                  value={ingestManualPathInput}
+                  onChange={(e) => setIngestManualPathInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (e.key === "Enter" && ingestManualPathInput.trim()) {
+                      e.preventDefault();
+                      handleAddManualIngestPath();
+                    }
+                  }}
+                  placeholder="输入文件路径，回车添加"
+                  className="wb-input min-w-0 flex-1"
+                />
+                <button
+                  type="button"
+                  data-testid="library-ingest-add-file-path"
+                  disabled={isReadOnly || busyAction || ingestManualPathInput.trim().length === 0}
+                  onClick={handleAddManualIngestPath}
+                  className="wb-btn-chip"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden />
+                  <span>添加</span>
+                </button>
+              </div>
+              {ingestFilesList.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5" data-testid="library-ingest-files-list">
+                  {ingestFilesList.map((filePath) => (
+                    <span key={filePath} className="inline-flex items-center gap-1 rounded border border-[var(--wb-hairline-strong)] bg-[var(--wb-panel-2)] px-2 py-0.5 text-[12px]">
+                      <UserText as="span" className="max-w-[260px] truncate">{filePath}</UserText>
+                      <button
+                        type="button"
+                        aria-label={`移除 ${filePath}`}
+                        onClick={() => setIngestFilesList((prev) => prev.filter((item) => item !== filePath))}
+                        className="icon-btn icon-btn--sm"
+                      >
+                        <X className="h-3 w-3" aria-hidden />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <details className="flex-1 min-w-[220px] text-[12px]" data-testid="library-ingest-provenance-details">
+              <summary className="cursor-pointer select-none text-[var(--wb-ink-2)]">记录来源信息（可选）</summary>
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="text"
+                  data-testid="library-ingest-platform-input"
+                  value={ingestPlatform}
+                  onChange={(e) => setIngestPlatform(e.target.value)}
+                  placeholder="平台（如 即梦 / Midjourney）"
+                  className="wb-input"
+                />
+                <input
+                  type="text"
+                  data-testid="library-ingest-model-input"
+                  value={ingestModel}
+                  onChange={(e) => setIngestModel(e.target.value)}
+                  placeholder="模型（如 Seedream / v6.1）"
+                  className="wb-input"
+                />
+                <textarea
+                  rows={2}
+                  data-testid="library-ingest-prompt-input"
+                  value={ingestPrompt}
+                  onChange={(e) => setIngestPrompt(e.target.value)}
+                  placeholder="提示词"
+                  className="wb-input sm:col-span-2"
+                />
+                <input
+                  type="text"
+                  data-testid="library-ingest-note-input"
+                  value={ingestNote}
+                  onChange={(e) => setIngestNote(e.target.value)}
+                  placeholder="备注"
+                  className="wb-input"
+                />
+                {ingestMode === "batch" ? (
+                  <label className="flex items-center gap-2 text-[var(--wb-ink-2)]">
+                    <input
+                      type="checkbox"
+                      checked={ingestSkipDuplicates}
+                      data-testid="library-ingest-skip-duplicates"
+                      onChange={(e) => setIngestSkipDuplicates(e.target.checked)}
+                    />
+                    <span>跳过重复素材</span>
+                  </label>
+                ) : null}
+              </div>
+            </details>
+            <div className="flex shrink-0 justify-end gap-2 self-end">
               <button
                 type="button"
                 data-testid="library-ingest-cancel"
@@ -1333,60 +1608,20 @@ export function LibraryPage() {
               <button
                 type="button"
                 data-testid="library-ingest-submit"
-                disabled={isReadOnly || busyAction || !ingestDirPath.trim()}
+                disabled={
+                  isReadOnly
+                  || busyAction
+                  || (ingestMode === "batch"
+                    ? !ingestDirPath.trim()
+                    : !ingestTarget.trim() || effectiveIngestFiles.length === 0)
+                }
                 onClick={() => void handleBatchIngest()}
                 className="wb-btn-chip is-primary"
               >
-                导入
+                {busyAction ? "导入中…" : "导入素材"}
               </button>
             </div>
           </div>
-          <details className="w-full text-[11.5px]" data-testid="library-ingest-provenance-details">
-            <summary className="cursor-pointer select-none text-[var(--wb-ink-2)]">记录来源信息（可选）</summary>
-            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <input
-                type="text"
-                data-testid="library-ingest-platform-input"
-                value={ingestPlatform}
-                onChange={(e) => setIngestPlatform(e.target.value)}
-                placeholder="平台（如 即梦 / Midjourney）"
-                className="wb-input"
-              />
-              <input
-                type="text"
-                data-testid="library-ingest-model-input"
-                value={ingestModel}
-                onChange={(e) => setIngestModel(e.target.value)}
-                placeholder="模型（如 Seedream / v6.1）"
-                className="wb-input"
-              />
-              <textarea
-                rows={2}
-                data-testid="library-ingest-prompt-input"
-                value={ingestPrompt}
-                onChange={(e) => setIngestPrompt(e.target.value)}
-                placeholder="提示词"
-                className="wb-input sm:col-span-2"
-              />
-              <input
-                type="text"
-                data-testid="library-ingest-note-input"
-                value={ingestNote}
-                onChange={(e) => setIngestNote(e.target.value)}
-                placeholder="备注"
-                className="wb-input"
-              />
-              <label className="flex items-center gap-2 text-[var(--wb-ink-2)]">
-                <input
-                  type="checkbox"
-                  checked={ingestSkipDuplicates}
-                  data-testid="library-ingest-skip-duplicates"
-                  onChange={(e) => setIngestSkipDuplicates(e.target.checked)}
-                />
-                <span>跳过重复素材</span>
-              </label>
-            </div>
-          </details>
         </div>
       ) : null}
 
@@ -1469,8 +1704,31 @@ export function LibraryPage() {
               {loading ? (
                 <p className="py-6 text-center text-[12px] text-[var(--wb-ink-2)]">加载中…</p>
               ) : items.length === 0 ? (
-                <div className="rounded-[var(--radius-control)] border border-dashed border-[var(--wb-hairline-strong)] bg-[var(--wb-panel-2)] p-6 text-center text-[12px] text-[var(--wb-ink-2)]">
-                  {EMPTY_FILTER_COPY[filter]}
+                <div className="library-empty-guide" data-testid="library-empty-assets">
+                  <strong>{EMPTY_FILTER_COPY[filter]}</strong>
+                  <p>
+                    这里是统一导入外部素材、管理参考图与多视角候选的地方；拖入或粘贴图片即可导入，不会改动已有正式稿。
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isReadOnly}
+                      onClick={() => setIngestBarOpen(true)}
+                      className="wb-btn-chip is-primary"
+                    >
+                      <FolderInput className="h-3.5 w-3.5" aria-hidden />
+                      <span>批量或按文件导入</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isReadOnly || busyAction}
+                      onClick={() => void handleNativeSelect()}
+                      className="wb-btn-chip"
+                    >
+                      <Upload className="h-3.5 w-3.5" aria-hidden />
+                      <span>添加参考图</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="library-grid" data-testid="reference-library-grid">
@@ -1608,8 +1866,18 @@ export function LibraryPage() {
                 }
               >
                 {documents.length === 0 ? (
-                  <div className="rounded-[var(--radius-control)] border border-dashed border-[var(--wb-hairline-strong)] bg-[var(--wb-panel-2)] p-4 text-center text-[12px] text-[var(--wb-ink-2)]">
-                    暂无参考文档
+                  <div className="library-empty-guide" data-testid="library-empty-docs">
+                    <strong>暂无参考文档</strong>
+                    <p>可收编剧本灵感、资料笔记或表格文档，方便后续步骤查阅；不会改动已有正式稿。</p>
+                    <button
+                      type="button"
+                      disabled={isReadOnly || busyAction}
+                      onClick={() => void handleImportDocuments()}
+                      className="wb-btn-chip"
+                    >
+                      <FileText className="h-3.5 w-3.5" aria-hidden />
+                      <span>选择参考文档</span>
+                    </button>
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2" data-testid="reference-docs-list">

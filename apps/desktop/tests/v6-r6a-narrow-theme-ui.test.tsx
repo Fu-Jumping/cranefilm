@@ -205,13 +205,9 @@ describe("Batch 6 Line 6A：窄屏抽屉、视觉收口与系统主题透传", (
     fireEvent.keyDown(window, { key: "Escape" });
     expect(inspToggle).toHaveAttribute("aria-pressed", "false");
 
-    fireEvent.click(screen.getByTestId("gen-ingest-open"));
-    const dialog = await screen.findByTestId("gen-ingest-dialog");
-    expect(dialog.querySelector(".wb-dialog-head")).not.toBeNull();
-    expect(dialog.querySelector(".wb-dialog-body")).not.toBeNull();
-    expect(dialog.querySelector(".wb-dialog-foot")).not.toBeNull();
-    const batchTab = dialog.querySelector('.wb-seg-pill button[aria-selected="true"]');
-    expect(batchTab).toHaveClass("is-active");
+    // S2B：重复导入弹窗已迁至素材库，选片与任务页仅保留跳转入口
+    expect(screen.queryByTestId("gen-ingest-open")).not.toBeInTheDocument();
+    expect(screen.getByTestId("gen-goto-library-import")).toBeInTheDocument();
   });
 
   it("F-P1-36 / F-P2-10 / F-P2-15：Step 6 粗剪与 Step 7 发布支持窄屏抽屉开关、遮罩与 Esc 关闭", async () => {

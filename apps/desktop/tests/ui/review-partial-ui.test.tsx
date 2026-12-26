@@ -178,7 +178,7 @@ describe("模块 2B：ExternalReviewCard 字段级局部勾选与降级 UI", () 
 
     // 文件 A 切换到高亮主按钮「应用勾选（保留 1 处 / 撤回 1 处）」+「全选」；文件 B 仍保持「保留」
     const partialBtnA = within(cardA).getByTestId(`external-file-partial-apply-${FILE_A}`);
-    expect(partialBtnA).toHaveTextContent("应用勾选（保留 1 处 / 撤回 1 处）");
+    expect(partialBtnA).toHaveTextContent("保留所选，撤回未选（保留 1 处 / 撤回 1 处）");
     expect(within(cardA).getByTestId(`external-file-select-all-${FILE_A}`)).toBeInTheDocument();
     expect(within(cardA).queryByTestId(`external-file-keep-${FILE_A}`)).not.toBeInTheDocument();
     expect(within(cardB).getByTestId(`external-file-keep-${FILE_B}`)).toBeInTheDocument();

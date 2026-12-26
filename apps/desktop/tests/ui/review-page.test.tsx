@@ -186,7 +186,7 @@ describe("集中审核 · 确认写入与拒绝动作链", () => {
     expect(api.calls("POST", `/api/proposals/${PROPOSAL_ID}/apply`)).toBe(1);
   });
 
-  it("工具栏主按钮「采用勾选」与卡片内「确认采用」等价：都只写入一次", async () => {
+  it("S2B：单条提案仅保留底部单一决定栏（顶部不重复显示应用按钮），点击「应用所选改动」只写入一次", async () => {
     const user = userEvent.setup();
     const { api } = renderReview(
       routesFor([
@@ -195,10 +195,11 @@ describe("集中审核 · 确认写入与拒绝动作链", () => {
       ]),
     );
     await screen.findByTestId("proposal-review-card");
-    const primary = await screen.findByTestId("review-adopt-primary");
-    await waitFor(() => expect(primary).not.toBeDisabled());
-    expect(screen.getByTestId("review-adopt-label")).toHaveTextContent("采用");
-    await user.click(primary);
+    expect(screen.queryByTestId("review-adopt-primary")).not.toBeInTheDocument();
+    const applyBtn = await screen.findByTestId("review-apply");
+    await waitFor(() => expect(applyBtn).not.toBeDisabled());
+    expect(applyBtn).toHaveTextContent("应用所选改动");
+    await user.click(applyBtn);
     await waitFor(() => expect(api.calls("POST", `/api/proposals/${PROPOSAL_ID}/confirm`)).toBe(1));
     expect(api.calls("POST", `/api/proposals/${PROPOSAL_ID}/apply`)).toBe(1);
   });
@@ -233,8 +234,8 @@ describe("集中审核 · 批量写入的逐张隔离性", () => {
     await user.click(screen.getByTestId(`review-select-${PROPOSAL_ID}`));
     await user.click(screen.getByTestId(`review-select-${PROPOSAL_ID_2}`));
     const bar = await screen.findByTestId("review-batch-bar");
-    expect(bar).toHaveTextContent("已选 2");
-    expect(screen.getByTestId("review-adopt-label")).toHaveTextContent("采用 (2)");
+    expect(bar).toHaveTextContent("已选 2 条内部提案");
+    expect(screen.getByTestId("review-adopt-label")).toHaveTextContent("应用所选提案 (2)");
 
     await user.click(screen.getByTestId("review-adopt-primary"));
     // 两条提案改同一批文件 → 触发重叠写入确认

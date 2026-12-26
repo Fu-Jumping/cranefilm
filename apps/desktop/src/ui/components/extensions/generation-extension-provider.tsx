@@ -30,18 +30,33 @@ export function notifyGenerationExtensionChanged(): void {
   }
 }
 
-function actionLabelFor(status: GenerationExtensionStatusView, modality: "image" | "video"): string {
+function providerPrefixFor(status: GenerationExtensionStatusView): string {
   const provider = status.providerId;
-  if (provider === "dreamina") {
+  if (provider === "dreamina") return "即梦";
+  if (provider === "libtv") return "LibTV";
+  if (provider === "mock") return "模拟";
+  return status.displayName;
+}
+
+function actionLabelFor(status: GenerationExtensionStatusView, actionProps: GenerationSlotActionProps): string {
+  const prefix = providerPrefixFor(status);
+  const { modality, slotId } = actionProps;
+  if (slotId === "library-freeform") {
+    return modality === "video" ? `${prefix} 试做视频（不绑镜头）` : `${prefix} 试画草稿（不绑镜头）`;
+  }
+  if (slotId === "darkroom-batch") {
+    return modality === "video" ? `${prefix} 生成当前视频` : `${prefix} 生成当前对象`;
+  }
+  if (status.providerId === "dreamina") {
     return modality === "video" ? "即梦生视频" : "即梦生图";
   }
-  if (provider === "libtv") {
+  if (status.providerId === "libtv") {
     return modality === "video" ? "LibTV 生视频" : "LibTV 生图";
   }
-  if (provider === "mock") {
+  if (status.providerId === "mock") {
     return modality === "video" ? "模拟生视频" : "模拟生图";
   }
-  return modality === "video" ? `${status.displayName} 生视频` : `${status.displayName} 生图`;
+  return modality === "video" ? `${prefix} 生视频` : `${prefix} 生图`;
 }
 
 export function GenerationExtensionHost({ projectRoot }: { projectRoot?: string | null } = {}) {
@@ -127,7 +142,7 @@ export function GenerationExtensionHost({ projectRoot }: { projectRoot?: string 
       id: status.providerId ?? "generation-extension",
       displayName: status.displayName,
       renderAction: (actionProps) => {
-        const label = actionLabelFor(status, actionProps.modality);
+        const label = actionLabelFor(status, actionProps);
         return (
           <button
             type="button"

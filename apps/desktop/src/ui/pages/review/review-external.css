@@ -740,4 +740,92 @@
   justify-content: center;
   block-size: 30px;
 }
+
+/* S2B：改稿确认双态防误撤回状态标与左栏待返修工单折叠区 */
+.pg-review .review-state-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--wb-hairline-strong);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.pg-review .review-state-banner strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pg-review .review-state-banner--proposal {
+  background: var(--wb-accent-wash);
+  border-color: color-mix(in oklab, var(--wb-accent) 45%, transparent);
+  color: var(--wb-ink);
+}
+
+.pg-review .review-state-banner--proposal strong {
+  color: var(--wb-accent);
+}
+
+.pg-review .review-state-banner--external {
+  background: var(--diff-warn-bg);
+  border-color: var(--diff-warn-border);
+  color: var(--diff-warn-ink);
+}
+
+.pg-review .queue-group-note {
+  margin: 4px 0 0;
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: var(--wb-panel-2);
+  color: var(--wb-ink-2);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.pg-review .queue-item-state-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.pg-review .queue-item-state-tag--proposal {
+  background: var(--wb-accent-wash);
+  color: var(--wb-accent);
+}
+
+.pg-review .queue-item-state-tag--external {
+  background: var(--diff-warn-bg);
+  color: var(--diff-warn-ink);
+}
+
+.pg-review .ann-panel--rail {
+  border-block-end: 1px solid var(--wb-hairline);
+  background: transparent;
+  padding: 6px 8px;
+}
+
+.pg-review .ann-panel--rail .ann-panel-body {
+  max-block-size: 180px;
+}
+
+.pg-review .ann-panel--rail .ann-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.pg-review .btn-baseline-readonly,
+.pg-review .baseline-guide-card button:disabled {
+  background: var(--wb-panel-2);
+  border-color: var(--wb-hairline-strong);
+  color: var(--wb-ink-3);
+  opacity: 0.65;
+  cursor: not-allowed;
+}
 }

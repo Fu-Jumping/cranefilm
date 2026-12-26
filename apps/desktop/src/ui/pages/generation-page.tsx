@@ -12,12 +12,10 @@ import {
   Download,
   ExternalLink,
   Film,
-  FolderInput,
-  FolderOpen,
   Image as ImageIcon,
+  Images,
   Layers,
   Maximize2,
-  MoreHorizontal,
   PanelLeft,
   PanelRight,
   Pause,
@@ -29,7 +27,6 @@ import {
   Settings,
   SkipBack,
   SkipForward,
-  Upload,
   X,
 } from "lucide-react";
 
@@ -43,6 +40,7 @@ import {
   PROJECT_FILES_CHANGED_EVENT,
 } from "../components/workspace/external-files-changed-banner.js";
 import { ExternalHandoffButton } from "../components/workspace/external-handoff-button.js";
+import { ReadonlyBanner } from "../components/workspace/readonly-banner.js";
 import { ApiError, desktopClient } from "../lib/api-client.js";
 import {
   consumeGenerationHandoff,
@@ -463,20 +461,6 @@ export function GenerationPage() {
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
   const [defectDraftInput, setDefectDraftInput] = useState("");
-  const [ingestOpen, setIngestOpen] = useState(false);
-  const [ingestMode, setIngestMode] = useState<"batch" | "files">("batch");
-  const [ingestDirPath, setIngestDirPath] = useState("");
-  const [ingestCategory, setIngestCategory] = useState<"auto" | "character" | "scene" | "prop" | "style" | "transition">("auto");
-  const [ingestEnableVariants, setIngestEnableVariants] = useState(true);
-  const [ingestTarget, setIngestTarget] = useState("");
-  const [ingestFilesList, setIngestFilesList] = useState<string[]>([]);
-  const [ingestManualPathInput, setIngestManualPathInput] = useState("");
-  const [ingestPlatform, setIngestPlatform] = useState("");
-  const [ingestModel, setIngestModel] = useState("");
-  const [ingestPrompt, setIngestPrompt] = useState("");
-  const [ingestNote, setIngestNote] = useState("");
-  const [ingestSkipDuplicates, setIngestSkipDuplicates] = useState(false);
-  const [ingestError, setIngestError] = useState<string | null>(null);
   const [pendingRetryTask, setPendingRetryTask] = useState<TaskView | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -485,8 +469,6 @@ export function GenerationPage() {
   const prevRootRef = useRef(projectRoot);
   const leftModeRef = useRef<LeftMode>(leftMode);
   leftModeRef.current = leftMode;
-  const ingestOpenRef = useRef(ingestOpen);
-  ingestOpenRef.current = ingestOpen;
   const lightboxOpenRef = useRef(lightboxOpen);
   lightboxOpenRef.current = lightboxOpen;
   const pendingRetryTaskRef = useRef<TaskView | null>(pendingRetryTask);
@@ -525,19 +507,7 @@ export function GenerationPage() {
     setShowRejected(false);
     setCollapsedPickGroups(new Set());
     setLightboxOpen(false);
-    setIngestOpen(false);
     setPendingRetryTask(null);
-    setIngestFilesList([]);
-    setIngestDirPath("");
-    setIngestCategory("auto");
-    setIngestTarget("");
-    setIngestManualPathInput("");
-    setIngestPlatform("");
-    setIngestModel("");
-    setIngestPrompt("");
-    setIngestNote("");
-    setIngestSkipDuplicates(false);
-    setIngestError(null);
     setDefectDraftInput("");
     setRailDrawerOpen(false);
     setInspectorDrawerOpen(false);
@@ -837,7 +807,6 @@ export function GenerationPage() {
         return;
       }
       if (
-        ingestOpenRef.current ||
         lightboxOpenRef.current ||
         pendingRetryTaskRef.current !== null ||
         actionBusyRef.current ||
@@ -1029,13 +998,13 @@ export function GenerationPage() {
     if (!railActive && !inspectorActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeComposing(event) || hasOpenModalDialog()) return;
-      if (event.key !== "Escape" || lightboxOpen || ingestOpen) return;
+      if (event.key !== "Escape" || lightboxOpen) return;
       setRailDrawerOpen(false);
       setInspectorDrawerOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isRailDrawerMode, railDrawerOpen, isInspectorDrawerMode, inspectorDrawerOpen, ingestOpen, lightboxOpen]);
+  }, [isRailDrawerMode, railDrawerOpen, isInspectorDrawerMode, inspectorDrawerOpen, lightboxOpen]);
 
   // Pick & 4-State Review actions
   const handleSelectCandidate = async (
@@ -1162,134 +1131,6 @@ export function GenerationPage() {
     const ok = await handleSaveCandidateDefects(entry, cand, [...existing, text]);
     if (ok && mountedRef.current && activeCandidateKeyRef.current === startedTargetKey) {
       setDefectDraftInput("");
-    }
-  };
-
-  const handleOpenIngest = () => {
-    if (isReadOnly) return;
-    setIngestTarget(selectedEntry ? selectedEntry.identityKey : "");
-    setIngestFilesList([]);
-    setIngestManualPathInput("");
-    setIngestPlatform("");
-    setIngestModel("");
-    setIngestPrompt("");
-    setIngestNote("");
-    setIngestSkipDuplicates(false);
-    setIngestError(null);
-    setIngestOpen(true);
-  };
-
-  const handlePickIngestDirectory = async () => {
-    const startedRoot = rootRef.current;
-    setIngestError(null);
-    try {
-      const picked = await getDesktopBridge().selectDirectory?.();
-      if (!mountedRef.current || rootRef.current !== startedRoot) return;
-      if (picked && picked.trim().length > 0) setIngestDirPath(picked.trim());
-    } catch {
-      if (!mountedRef.current || rootRef.current !== startedRoot) return;
-      const msg = "无法打开选择器，请手动输入路径";
-      setIngestError(msg);
-      setBannerError(msg);
-    }
-  };
-
-  const handlePickIngestFiles = async () => {
-    const startedRoot = rootRef.current;
-    setIngestError(null);
-    try {
-      const picked = await getDesktopBridge().selectFiles?.();
-      if (!mountedRef.current || rootRef.current !== startedRoot) return;
-      if (picked && picked.length > 0) setIngestFilesList(picked);
-    } catch {
-      if (!mountedRef.current || rootRef.current !== startedRoot) return;
-      const msg = "无法打开选择器，请手动输入路径";
-      setIngestError(msg);
-      setBannerError(msg);
-    }
-  };
-
-  const handleAddManualIngestPath = () => {
-    const trimmed = ingestManualPathInput.trim();
-    if (!trimmed) return;
-    setIngestFilesList((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]));
-    setIngestManualPathInput("");
-  };
-
-  const effectiveIngestFiles = useMemo(() => {
-    const manual = ingestManualPathInput.trim();
-    if (!manual || ingestFilesList.includes(manual)) return ingestFilesList;
-    return [...ingestFilesList, manual];
-  }, [ingestFilesList, ingestManualPathInput]);
-
-  const handleSubmitIngest = async () => {
-    if (isReadOnly || actionBusyRef.current) return;
-    const startedRoot = rootRef.current;
-    actionBusyRef.current = true;
-    setActionBusy(true);
-    setIngestError(null);
-    setBannerError(null);
-    setBannerNotice(null);
-    try {
-      const trimmedPlatform = ingestPlatform.trim();
-      const trimmedModel = ingestModel.trim();
-      const trimmedPrompt = ingestPrompt.trim();
-      const trimmedNote = ingestNote.trim();
-      const optionalProvenance = {
-        ...(trimmedPlatform ? { platform: trimmedPlatform } : {}),
-        ...(trimmedModel ? { model: trimmedModel } : {}),
-        ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
-        ...(trimmedNote ? { note: trimmedNote } : {}),
-      };
-      if (ingestMode === "batch") {
-        const res = await darkroomClient.ingestMedia({
-          mode: "batch",
-          sourceDir: ingestDirPath.trim(),
-          category: ingestCategory,
-          enable: ingestEnableVariants,
-          ...(ingestSkipDuplicates ? { skipDuplicates: true } : {}),
-          ...optionalProvenance,
-        });
-        if (!mountedRef.current || rootRef.current !== startedRoot) return;
-        setIngestOpen(false);
-        setIngestPlatform("");
-        setIngestModel("");
-        setIngestPrompt("");
-        setIngestNote("");
-        setIngestSkipDuplicates(false);
-        setBannerNotice(
-          `已导入 ${res.importedCount} 个素材${res.duplicateCount > 0 ? `，重复 ${res.duplicateCount} 个` : ""}${res.skippedDuplicateCount && res.skippedDuplicateCount > 0 ? `，去重跳过 ${res.skippedDuplicateCount} 个` : ""}`,
-        );
-      } else {
-        const res = await darkroomClient.ingestMedia({
-          mode: "files",
-          targets: [ingestTarget.trim()],
-          files: effectiveIngestFiles,
-          ...optionalProvenance,
-        });
-        if (!mountedRef.current || rootRef.current !== startedRoot) return;
-        setIngestOpen(false);
-        setIngestFilesList([]);
-        setIngestManualPathInput("");
-        setIngestPlatform("");
-        setIngestModel("");
-        setIngestPrompt("");
-        setIngestNote("");
-        setBannerNotice(`已导入 ${res.importedCount} 个素材至「${ingestTarget.trim()}」`);
-      }
-      await loadWorkspaceData(true);
-      if (!mountedRef.current || rootRef.current !== startedRoot) return;
-      void refreshShellStatus();
-    } catch (caught: unknown) {
-      if (!mountedRef.current || rootRef.current !== startedRoot) return;
-      const msg = caught instanceof Error ? caught.message : String(caught);
-      setIngestError(msg);
-      setBannerError(msg);
-    } finally {
-      if (mountedRef.current && rootRef.current === startedRoot) {
-        actionBusyRef.current = false;
-        setActionBusy(false);
-      }
     }
   };
 
@@ -1609,7 +1450,7 @@ export function GenerationPage() {
             <PanelLeft size={15} />
           </button>
           <div className="toolbar-section-title">
-            <span>暗房选片</span>
+            <span>选片与任务</span>
           </div>
           <div className="nav-step-cluster" aria-label="上下组对象">
             <button
@@ -1678,7 +1519,7 @@ export function GenerationPage() {
                   <Columns2 size={14} />
                 </button>
               </div>
-              <label className="modern-switch-label" title="显示已淘汰版本">
+              <label className="modern-switch-label" title="显示已淘汰的候选版本">
                 <input
                   type="checkbox"
                   className="modern-switch"
@@ -1686,7 +1527,7 @@ export function GenerationPage() {
                   checked={showRejected}
                   onChange={(e) => setShowRejected(e.target.checked)}
                 />
-                <span>已淘汰</span>
+                <span>显示已淘汰</span>
               </label>
             </div>
           )}
@@ -1695,13 +1536,12 @@ export function GenerationPage() {
           <button
             type="button"
             className="btn btn-sm btn-soft"
-            data-testid="gen-ingest-open"
-            title="导入外部素材"
-            disabled={isReadOnly}
-            onClick={handleOpenIngest}
+            data-testid="gen-goto-library-import"
+            title="前往素材库统一导入（支持按目录、按文件与多视角开关）"
+            onClick={() => navigate("library")}
           >
-            <FolderInput size={14} />
-            导入素材
+            <Images size={14} />
+            去素材库导入
           </button>
           <button
             type="button"
@@ -1719,7 +1559,7 @@ export function GenerationPage() {
             data-testid="gen-inspector-toggle"
             aria-pressed={inspectorVisible}
             aria-label="右栏"
-            title="右侧详情与账本"
+            title="右侧详情与花销账本"
             onClick={() => {
               if (isInspectorDrawerMode) {
                 setInspectorDrawerOpen((prev) => {
@@ -1733,15 +1573,6 @@ export function GenerationPage() {
             }}
           >
             <PanelRight size={15} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-icon"
-            aria-label="项目配置"
-            title="项目配置"
-            onClick={() => navigate("project-config")}
-          >
-            <Settings size={15} />
           </button>
           {selectedEntry !== null && selectedEntry.objectId.trim().length > 0 && (
             <GenerationExtensionSlot
@@ -1785,17 +1616,7 @@ export function GenerationPage() {
       </header>
 
       {isReadOnly && (
-        <div
-          className="upstream-banner"
-          role="status"
-          data-testid="gen-readonly-banner"
-          style={{ flexShrink: 0, borderRadius: "var(--radius-panel)" }}
-        >
-          <span>
-            <AlertTriangle size={14} style={{ display: "inline", marginRight: 6, verticalAlign: "text-bottom" }} />
-            只读模式：仅可查看与导出
-          </span>
-        </div>
+        <ReadonlyBanner canExport={true} testId="gen-readonly-banner" />
       )}
 
       {/* 三栏工作台 */}
@@ -1816,7 +1637,7 @@ export function GenerationPage() {
           aria-label="选片与任务导航"
         >
           <div className="rail-head">
-            <div className="anchor-tabs anchor-tabs--rail" role="tablist" aria-label="暗房模式切换">
+            <div className="anchor-tabs anchor-tabs--rail" role="tablist" aria-label="选片与任务模式切换">
               <button
                 type="button"
                 role="tab"
@@ -1895,7 +1716,7 @@ export function GenerationPage() {
             ) : leftMode === "pick" ? (
               filteredPickingItems.length === 0 ? (
                 <div className="rail-empty-note">
-                  <span>暂无素材</span>
+                  <span>暂无待选</span>
                 </div>
               ) : pickFilter === "selected" ? (
                 <div className="rail-folder">
@@ -2066,14 +1887,26 @@ export function GenerationPage() {
           </div>
         </aside>
 
-        {/* 中区暗房监视器 */}
-        <main className="gen-workspace" aria-label="暗房监视器主舞台">
+        {/* 中区选片预览主舞台 */}
+        <main className="gen-workspace" aria-label="选片预览主舞台">
           {leftMode === "pick" ? (
             selectedEntry === null ? (
               <div className="hero-stage" style={{ overflowY: "auto" }}>
-                <div className="hero-placeholder">
-                  <ImageIcon size={24} />
+                <div className="hero-placeholder gen-empty-guide" data-testid="gen-pick-empty-guide">
+                  <ImageIcon size={26} aria-hidden />
                   <strong>暂无待选素材</strong>
+                  <span>这里是跨镜连挑画面和视频候选的地方；现有正式稿件安全。</span>
+                  <div className="gen-empty-actions">
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate("images")}>
+                      去第 4 步生成关键帧
+                    </button>
+                    <button type="button" className="btn btn-soft btn-sm" onClick={() => navigate("videos")}>
+                      去第 5 步生成视频
+                    </button>
+                    <button type="button" className="btn btn-soft btn-sm" onClick={() => navigate("library")}>
+                      去素材库导入素材
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -2283,11 +2116,11 @@ export function GenerationPage() {
                                 disabled={isReadOnly || actionBusy || !cand.fileFound}
                                 onClick={() => void handleSelectCandidate(selectedEntry, cand)}
                               >
-                                选用
+                                设为正式选用
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-ok btn-sm"
+                                className="btn btn-sm btn-eval-outline btn-eval-outline--ok"
                                 data-testid={`gen-compare-accept-${cand.version}-${cand.candidate}`}
                                 disabled={isReadOnly || actionBusy || !cand.fileFound}
                                 onClick={() => void handleReviewDecision(selectedEntry, cand, "accepted")}
@@ -2296,7 +2129,7 @@ export function GenerationPage() {
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-warn btn-sm"
+                                className="btn btn-sm btn-eval-outline btn-eval-outline--warn"
                                 data-testid={`gen-compare-recheck-${cand.version}-${cand.candidate}`}
                                 disabled={isReadOnly || actionBusy || !cand.fileFound}
                                 onClick={() => void handleReviewDecision(selectedEntry, cand, "needs-recheck")}
@@ -2305,7 +2138,7 @@ export function GenerationPage() {
                               </button>
                               <button
                                 type="button"
-                                className="btn btn-danger btn-sm"
+                                className="btn btn-sm btn-eval-outline btn-eval-outline--danger"
                                 data-testid={`gen-compare-reject-${cand.version}-${cand.candidate}`}
                                 disabled={isReadOnly || actionBusy}
                                 onClick={() => void handleReviewDecision(selectedEntry, cand, "rejected")}
@@ -2468,7 +2301,7 @@ export function GenerationPage() {
                           data-testid="gen-video-sync-toggle"
                           onClick={() => setCompareVideoSync((prev) => !prev)}
                         >
-                          {compareVideoSync ? "同步" : "独立"}
+                          {compareVideoSync ? "同步播放" : "独立播放"}
                         </button>
                       )}
                     </div>
@@ -2484,11 +2317,11 @@ export function GenerationPage() {
                         onClick={() => void handleSelectCandidate(selectedEntry, activeCandidate)}
                       >
                         <Check size={13} />
-                        选用
+                        设为正式选用
                       </button>
                       <button
                         type="button"
-                        className="btn btn-ok btn-sm"
+                        className="btn btn-sm btn-eval-outline btn-eval-outline--ok"
                         data-testid="gen-review-accepted"
                         disabled={isReadOnly || actionBusy || !activeCandidate.fileFound}
                         onClick={() => void handleReviewDecision(selectedEntry, activeCandidate, "accepted")}
@@ -2497,7 +2330,7 @@ export function GenerationPage() {
                       </button>
                       <button
                         type="button"
-                        className="btn btn-warn btn-sm"
+                        className="btn btn-sm btn-eval-outline btn-eval-outline--warn"
                         data-testid="gen-review-recheck"
                         disabled={isReadOnly || actionBusy || !activeCandidate.fileFound}
                         onClick={() => void handleReviewDecision(selectedEntry, activeCandidate, "needs-recheck")}
@@ -2506,7 +2339,7 @@ export function GenerationPage() {
                       </button>
                       <button
                         type="button"
-                        className="btn btn-danger btn-sm"
+                        className="btn btn-sm btn-eval-outline btn-eval-outline--danger"
                         data-testid="gen-review-rejected"
                         disabled={isReadOnly || actionBusy}
                         onClick={() => void handleReviewDecision(selectedEntry, activeCandidate, "rejected")}
@@ -2591,9 +2424,18 @@ export function GenerationPage() {
             /* 任务模式中区：待续做清单 + 5 段式实时进度轨 + 失败恢复 */
             <div className="tasks-shell">
               {selectedTask === null ? (
-                <div className="hero-placeholder">
-                  <Layers size={24} />
-                  <strong>暂无任务</strong>
+                <div className="hero-placeholder gen-empty-guide" data-testid="gen-tasks-empty-guide">
+                  <Layers size={26} aria-hidden />
+                  <strong>暂无生成任务</strong>
+                  <span>这里集中查看后台生成进度、续查中断结果与失败重试；现有正式稿件安全。</span>
+                  <div className="gen-empty-actions">
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate("images")}>
+                      去第 4 步生成关键帧
+                    </button>
+                    <button type="button" className="btn btn-soft btn-sm" onClick={() => navigate("videos")}>
+                      去第 5 步生成视频
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <section className="task-hero-card" data-testid="gen-task-detail">
@@ -2725,10 +2567,10 @@ export function GenerationPage() {
           )}
         </main>
 
-        {/* 右栏双页签：详情 / 账本 */}
+        {/* 右栏双页签：详情 / 花销账本 */}
         <aside
           className={`gen-inspector${!isInspectorDrawerMode && !inspectorOpen ? " is-collapsed-desktop is-collapsed" : ""}${isInspectorDrawerMode && inspectorDrawerOpen ? " is-drawer-open" : ""}`}
-          aria-label="素材详情与账本"
+          aria-label="素材详情与花销账本"
         >
           <div className="inspector-head">
             <div className="anchor-tabs anchor-tabs--insp" role="tablist" aria-label="右侧信息切换">
@@ -2750,7 +2592,7 @@ export function GenerationPage() {
                 data-testid="gen-inspector-tab-ledger"
                 onClick={() => setInspectorTab("ledger")}
               >
-                账本
+                花销账本
               </button>
             </div>
           </div>
@@ -2855,7 +2697,7 @@ export function GenerationPage() {
                     <div className="insp-sec">
                       <div className="insp-sec-title">参考</div>
                       {selectedEntry.references.length === 0 ? (
-                        <div className="insp-empty-refs">无</div>
+                        <div className="insp-empty-refs">暂无关联参考</div>
                       ) : (
                         <div className="insp-ref-list">
                           {selectedEntry.references.map((ref, idx) => (
@@ -2878,7 +2720,7 @@ export function GenerationPage() {
                         {activeCandidate?.prompt || selectedEntry.prompt ? (
                           <UserText>{activeCandidate?.prompt || selectedEntry.prompt}</UserText>
                         ) : (
-                          "无"
+                          "暂无提示词"
                         )}
                       </div>
                     </div>
@@ -2889,7 +2731,7 @@ export function GenerationPage() {
                         <div className="darkroom-defects-box" data-testid="gen-defects-editor">
                           <div className="darkroom-defect-list" data-testid="gen-candidate-defects">
                             {(activeCandidate.knownDefects ?? []).length === 0 ? (
-                              <span className="insp-empty-refs">无</span>
+                              <span className="insp-empty-refs">暂无瑕疵记录</span>
                             ) : (
                               (activeCandidate.knownDefects ?? []).map((defect, idx) => (
                                 <span key={`${defect}-${idx}`} className="darkroom-defect-chip">
@@ -3032,14 +2874,14 @@ export function GenerationPage() {
                           </details>
                         </>
                       ) : (
-                        <div className="insp-empty-refs">无</div>
+                        <div className="insp-empty-refs">暂无关联参考</div>
                       )}
                     </div>
 
                     <div className="insp-sec">
                       <div className="insp-sec-title">提示词</div>
                       <div className="insp-prompt-box">
-                        {selectedTask.generation?.item.prompt ? <UserText>{selectedTask.generation.item.prompt}</UserText> : "无"}
+                        {selectedTask.generation?.item.prompt ? <UserText>{selectedTask.generation.item.prompt}</UserText> : "暂无提示词"}
                       </div>
                     </div>
                   </>
@@ -3293,245 +3135,6 @@ export function GenerationPage() {
           )}
         </aside>
       </div>
-
-      {/* 导入素材弹窗 */}
-      {ingestOpen && (
-        <FocusTrapDialog
-          label="导入素材"
-          className="wb-modal-backdrop"
-          onClose={() => {
-            if (!actionBusy) setIngestOpen(false);
-          }}
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !actionBusy) setIngestOpen(false);
-          }}
-        >
-          <div className="wb-dialog darkroom-ingest-modal" data-testid="gen-ingest-dialog">
-            <div className="wb-dialog-head">
-              <strong className="wb-dialog-title">导入素材</strong>
-              <button
-                type="button"
-                className="btn btn-icon-sm"
-                aria-label="关闭"
-                title="关闭"
-                disabled={actionBusy}
-                onClick={() => setIngestOpen(false)}
-              >
-                <X size={14} />
-              </button>
-            </div>
-
-            <div className="wb-dialog-body">
-              <div className="wb-seg-pill" role="tablist" aria-label="导入方式">
-                <button
-                  type="button"
-                  role="tab"
-                  disabled={actionBusy}
-                  className={ingestMode === "batch" ? "is-active" : undefined}
-                  aria-selected={ingestMode === "batch"}
-                  onClick={() => setIngestMode("batch")}
-                >
-                  按目录
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  disabled={actionBusy}
-                  className={ingestMode === "files" ? "is-active" : undefined}
-                  aria-selected={ingestMode === "files"}
-                  onClick={() => setIngestMode("files")}
-                >
-                  按文件
-                </button>
-              </div>
-
-              {ingestError && (
-                <p role="alert" data-testid="gen-ingest-error" className="text-xs text-[var(--wb-danger)]">
-                  {ingestError}
-                </p>
-              )}
-
-              {ingestMode === "batch" ? (
-              <div className="space-y-2.5 text-xs">
-                <div className="darkroom-ingest-row">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-soft"
-                    disabled={actionBusy}
-                    data-testid="gen-ingest-pick-dir"
-                    onClick={() => void handlePickIngestDirectory()}
-                  >
-                    <FolderOpen size={13} />
-                    选目录
-                  </button>
-                  <input
-                    type="text"
-                    className="field-input"
-                    data-testid="gen-ingest-dir-input"
-                    placeholder="选择目录路径"
-                    value={ingestDirPath}
-                    onChange={(e) => setIngestDirPath(e.target.value)}
-                  />
-                </div>
-                <div className="darkroom-ingest-row">
-                  <label className="text-[var(--wb-ink-2)] shrink-0" htmlFor="gen-ingest-category">分类</label>
-                  <select
-                    id="gen-ingest-category"
-                    className="field-select"
-                    data-testid="gen-ingest-category"
-                    value={ingestCategory}
-                    onChange={(e) => setIngestCategory(e.target.value as typeof ingestCategory)}
-                  >
-                    <option value="auto">自动识别</option>
-                    <option value="character">角色三视图</option>
-                    <option value="scene">场景参考图</option>
-                    <option value="prop">道具图</option>
-                    <option value="style">风格</option>
-                    <option value="transition">衔接帧</option>
-                  </select>
-                </div>
-                <label className="flex items-center gap-2 text-[var(--wb-ink-2)]">
-                  <input
-                    type="checkbox"
-                    checked={ingestEnableVariants}
-                    data-testid="gen-ingest-enable"
-                    onChange={(e) => setIngestEnableVariants(e.target.checked)}
-                  />
-                  <span>同时启用多视角</span>
-                </label>
-              </div>
-            ) : (
-              <div className="space-y-2.5 text-xs">
-                <div className="darkroom-ingest-row">
-                  <input
-                    type="text"
-                    className="field-input"
-                    data-testid="gen-ingest-target-input"
-                    placeholder="镜头-001/关键帧-01"
-                    value={ingestTarget}
-                    onChange={(e) => setIngestTarget(e.target.value)}
-                  />
-                </div>
-                <div className="darkroom-ingest-row">
-                  <input
-                    type="text"
-                    className="field-input"
-                    data-testid="gen-ingest-file-path-input"
-                    placeholder="输入文件路径，回车添加"
-                    value={ingestManualPathInput}
-                    onChange={(e) => setIngestManualPathInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (isImeComposing(e)) return;
-                      if (e.key === "Enter" && ingestManualPathInput.trim()) {
-                        e.preventDefault();
-                        handleAddManualIngestPath();
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-soft"
-                    data-testid="gen-ingest-add-file-path"
-                    disabled={actionBusy || ingestManualPathInput.trim().length === 0}
-                    onClick={handleAddManualIngestPath}
-                  >
-                    <Plus size={13} />
-                    添加
-                  </button>
-                </div>
-                <div className="darkroom-ingest-row">
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-soft"
-                    disabled={actionBusy}
-                    data-testid="gen-ingest-pick-files"
-                    onClick={() => void handlePickIngestFiles()}
-                  >
-                    <Upload size={13} />
-                    选文件
-                  </button>
-                  <span className="text-[var(--wb-ink-2)]">
-                    {effectiveIngestFiles.length > 0 ? `已选 ${effectiveIngestFiles.length} 个` : "未选文件"}
-                  </span>
-                </div>
-              </div>
-            )}
-
-              <details className="v3-tech-details text-xs" data-testid="gen-ingest-provenance-details">
-                <summary>记录来源信息（可选）</summary>
-                <div className="space-y-2 pt-2">
-                  <div className="darkroom-ingest-row">
-                    <input
-                      type="text"
-                      className="field-input"
-                      data-testid="gen-ingest-platform-input"
-                      placeholder="平台（如 即梦 / Midjourney）"
-                      value={ingestPlatform}
-                      onChange={(e) => setIngestPlatform(e.target.value)}
-                    />
-                    <input
-                      type="text"
-                      className="field-input"
-                      data-testid="gen-ingest-model-input"
-                      placeholder="模型（如 Seedream / v6.1）"
-                      value={ingestModel}
-                      onChange={(e) => setIngestModel(e.target.value)}
-                    />
-                  </div>
-                  <textarea
-                    className="field-input"
-                    rows={2}
-                    data-testid="gen-ingest-prompt-input"
-                    placeholder="提示词"
-                    value={ingestPrompt}
-                    onChange={(e) => setIngestPrompt(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="field-input"
-                    data-testid="gen-ingest-note-input"
-                    placeholder="备注"
-                    value={ingestNote}
-                    onChange={(e) => setIngestNote(e.target.value)}
-                  />
-                  {ingestMode === "batch" && (
-                    <label className="flex items-center gap-2 text-[var(--wb-ink-2)]">
-                      <input
-                        type="checkbox"
-                        checked={ingestSkipDuplicates}
-                        data-testid="gen-ingest-skip-duplicates"
-                        onChange={(e) => setIngestSkipDuplicates(e.target.checked)}
-                      />
-                      <span>跳过重复素材</span>
-                    </label>
-                  )}
-                </div>
-              </details>
-            </div>
-
-            <div className="wb-dialog-foot">
-              <button type="button" className="btn btn-sm" disabled={actionBusy} onClick={() => setIngestOpen(false)}>
-                取消
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                data-testid="gen-ingest-submit"
-                disabled={
-                  isReadOnly
-                  || actionBusy
-                  || (ingestMode === "batch"
-                    ? ingestDirPath.trim().length === 0
-                    : ingestTarget.trim().length === 0 || effectiveIngestFiles.length === 0)
-                }
-                onClick={() => void handleSubmitIngest()}
-              >
-                {actionBusy ? "导入中…" : "导入"}
-              </button>
-            </div>
-          </div>
-        </FocusTrapDialog>
-      )}
 
       {/* 真实付费平台（LibTV）失败任务二次确认弹窗 */}
       {pendingRetryTask !== null && (

@@ -174,4 +174,51 @@
   background: var(--wb-input-focus);
   box-shadow: 0 0 0 1.5px var(--wb-accent);
 }
+
+/* S2B：选片与任务页次级轮廓评价按钮与空态引导 */
+.pg-gen .btn-eval-outline {
+  background: transparent;
+  border: 1px solid var(--wb-hairline-strong);
+  color: var(--wb-ink-2);
+  font-weight: 500;
+}
+.pg-gen .btn-eval-outline:hover:not(:disabled) {
+  background: var(--wb-panel-3);
+  color: var(--wb-ink);
+}
+.pg-gen .btn-eval-outline--ok:hover:not(:disabled) {
+  border-color: var(--wb-ok);
+  color: var(--wb-ok);
+}
+.pg-gen .btn-eval-outline--warn:hover:not(:disabled) {
+  border-color: var(--wb-warn);
+  color: var(--wb-warn);
+}
+.pg-gen .btn-eval-outline--danger:hover:not(:disabled) {
+  border-color: var(--wb-danger);
+  color: var(--wb-danger);
+}
+
+.pg-gen .gen-empty-guide {
+  max-inline-size: 420px;
+  gap: 10px;
+  text-align: center;
+  padding: 24px 16px;
+}
+.pg-gen .gen-empty-guide strong {
+  font-size: 15px;
+  color: var(--wb-ink);
+}
+.pg-gen .gen-empty-guide > span {
+  font-size: 13px;
+  color: var(--wb-ink-2);
+  line-height: 1.5;
+}
+.pg-gen .gen-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-block-start: 4px;
+}
 }

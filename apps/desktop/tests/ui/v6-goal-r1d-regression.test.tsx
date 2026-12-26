@@ -964,7 +964,8 @@ describe("R1-D Section C · 参考图库、灯箱视频与裁切弹窗回归", (
 
     // 3. handleNativeSelect 第 1 张成功（带 similarHits）第 2 张失败 -> 仍刷新图库、显示 similarHits 提示并保留报错横幅
     const listsBefore = libraryListCount;
-    await user.click(screen.getByRole("button", { name: "导入参考图片" }));
+    await user.click(screen.getByTestId("library-media-ingest"));
+    await user.click(screen.getByTestId("library-import-ref-images"));
     await waitFor(() => expect(libraryListCount).toBeGreaterThan(listsBefore));
     expect(screen.getByRole("alert")).toHaveTextContent("第二张文件格式损坏");
     expect(screen.getByRole("status")).toHaveTextContent("existing-ref.png");

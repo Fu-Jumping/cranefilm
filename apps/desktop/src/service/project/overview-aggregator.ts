@@ -1105,7 +1105,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
   } else if (hasProposals) {
     nextAction = { route: "review", label: "确认修改提案" };
   } else if (hasUnpickedCandidates) {
-    nextAction = { route: "generation", label: "去暗房选片", params: { tab: "pick" } };
+    nextAction = { route: "generation", label: "去选片与任务", params: { tab: "pick" } };
   } else if (kfSlotTotal > 0 && kfReadyTotal < kfSlotTotal) {
     nextAction = { route: "images", label: "生成关键帧画面" };
   } else if (vidSlotTotal > 0 && vidReadyTotal < vidSlotTotal) {

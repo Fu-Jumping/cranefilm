@@ -739,8 +739,22 @@ export function ExternalReviewCard({
     }
   }, [adoptSignal, isPending]);
 
+  const hasPartialMixInBatch = useMemo(
+    () =>
+      unresolvedFiles.some((file) => {
+        if (file.partialCapable !== true) return false;
+        const editableKeys = resolveEditableFieldKeys(file);
+        if (editableKeys.length <= 1) return false;
+        const selectedSet = selectedFieldsByFile[file.relPath];
+        if (!selectedSet) return false;
+        const kept = editableKeys.filter((k) => selectedSet.has(k)).length;
+        return kept < editableKeys.length;
+      }),
+    [unresolvedFiles, selectedFieldsByFile],
+  );
+
   const busyNow = busyAction !== null;
-  const canKeepAll = isPending && !busyNow && unresolvedFiles.length > 0;
+  const canKeepAll = isPending && !busyNow && unresolvedFiles.length > 0 && !hasPartialMixInBatch;
   const toolbarSig = `${busyNow ? 1 : 0}:${canKeepAll ? 1 : 0}`;
   const lastToolbarSigRef = useRef("");
   useEffect(() => {
@@ -821,6 +835,14 @@ export function ExternalReviewCard({
 
       <div className="stage-body" data-testid="external-review-card">
         <div className="stage-column">
+          <div
+            className="review-state-banner review-state-banner--external"
+            data-testid="review-state-banner-external"
+            role="status"
+          >
+            <strong>已写入原文（取消勾选 = 恢复旧版）</strong>
+            <span>外部 AI 已改写正式稿。取消勾选不想留下的改动后，点击「保留所选，撤回未选」可恢复未选部分。</span>
+          </div>
           {/* AI 意图说明与体检徽章 */}
           <div className="ext-summary-card" data-testid="external-review-summary">
             <UserText as="p" className="ext-summary-text">{sanitizeForCreatorView(batch.summary)}</UserText>
@@ -1156,8 +1178,8 @@ export function ExternalReviewCard({
                             <Check size={12} />
                             <span>
                               {busyAction === "partial"
-                                ? "应用中…"
-                                : `应用勾选（保留 ${keepKeys.length} 处 / 撤回 ${revertKeys.length} 处）`}
+                                ? "处理中…"
+                                : `保留所选，撤回未选（保留 ${keepKeys.length} 处 / 撤回 ${revertKeys.length} 处）`}
                             </span>
                           </button>
                         ) : !isAllUnchecked ? (
@@ -1169,7 +1191,7 @@ export function ExternalReviewCard({
                             data-testid={`external-file-keep-${file.relPath}`}
                           >
                             <Check size={12} />
-                            <span>保留</span>
+                            <span>保留改动</span>
                           </button>
                         ) : null}
                       </>
@@ -1324,12 +1346,17 @@ export function ExternalReviewCard({
                   <button
                     type="button"
                     className="ext-btn-outlined ext-btn-outlined--keep"
-                    disabled={busyAction !== null || unresolvedFiles.length === 0}
+                    disabled={busyAction !== null || unresolvedFiles.length === 0 || hasPartialMixInBatch}
+                    title={
+                      hasPartialMixInBatch
+                        ? "检测到单文件内有取消勾选的字段，请先在该文件卡片点击「保留所选，撤回未选」或「撤销」"
+                        : "保留本批全部未处理改动"
+                    }
                     onClick={() => void handleKeepFiles(unresolvedFiles.map((f) => f.relPath))}
                     data-testid="external-batch-keep"
                   >
                     <Check size={13} />
-                    <span>{busyAction === "keep" ? "处理中…" : "全部保留"}</span>
+                    <span>{busyAction === "keep" ? "处理中…" : "保留所选，撤回未选"}</span>
                   </button>
                 </div>
               </div>

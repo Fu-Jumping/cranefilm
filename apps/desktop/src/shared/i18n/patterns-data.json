@@ -9804,5 +9804,165 @@
     "オープンソースライセンスを表示（{0}）",
     "Voir les licences open source ({0})",
     "Ver licencias de código abierto ({0})"
+  ],
+  [
+    "^已导入 (.+?) 个素材至选片与任务，重复 (.+?) 个，去重跳过 (.+?) 个$",
+    [
+      0,
+      1,
+      2
+    ],
+    "已匯入 {0} 個素材至選片與任務，重複 {1} 個，去重跳過 {2} 個",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks, {1} duplicate, {2} skipped as duplicate",
+    "選片とタスクへ素材を{0}件読み込みました（重複{1}件、重複スキップ{2}件）",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches, {1} doublon(s), {2} ignoré(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas, {1} duplicado(s), {2} omitido(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至选片与任务，重复 (.+?) 个$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至選片與任務，重複 {1} 個",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks, {1} duplicate",
+    "選片とタスクへ素材を{0}件読み込みました（重複{1}件）",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches, {1} doublon(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas, {1} duplicado(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至选片与任务，去重跳过 (.+?) 个$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至選片與任務，去重跳過 {1} 個",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks, {1} skipped as duplicate",
+    "選片とタスクへ素材を{0}件読み込みました（重複スキップ{1}件）",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches, {1} doublon(s) ignoré(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas, {1} duplicado(s) omitido(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至选片与任务(.+)$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至選片與任務{1}",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks {1}",
+    "選片とタスクへ素材を{0}件読み込みました{1}",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches {1}",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas {1}"
+  ],
+  [
+    "^已导入 (.+?) 个素材至选片与任务$",
+    [
+      0
+    ],
+    "已匯入 {0} 個素材至選片與任務",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks",
+    "選片とタスクへ素材を{0}件読み込みました",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas"
+  ],
+  [
+    "^(.+) 试做视频（不绑镜头）$",
+    [
+      0
+    ],
+    "{0} 試做影片（不綁鏡頭）",
+    "{0} Draft Video (unlinked)",
+    "{0}で動画試作（未紐付）",
+    "{0} : brouillon vidéo (libre)",
+    "{0}: vídeo borrador (libre)"
+  ],
+  [
+    "^(.+) 试画草稿（不绑镜头）$",
+    [
+      0
+    ],
+    "{0} 試畫草稿（不綁鏡頭）",
+    "{0} Draft Image (unlinked)",
+    "{0}で下書き生成（未紐付）",
+    "{0} : brouillon image (libre)",
+    "{0}: imagen borrador (libre)"
+  ],
+  [
+    "^(.+) 生成当前视频$",
+    [
+      0
+    ],
+    "{0} 產生目前影片",
+    "{0} Generate current video",
+    "{0}で現在の動画を生成",
+    "{0} : générer cette vidéo",
+    "{0}: generar este vídeo"
+  ],
+  [
+    "^(.+) 生成当前对象$",
+    [
+      0
+    ],
+    "{0} 產生目前物件",
+    "{0} Generate current item",
+    "{0}で現在の対象を生成",
+    "{0} : générer cet élément",
+    "{0}: generar este elemento"
+  ],
+  [
+    "^保留所选，撤回未选（保留 (\\d+) 处 / 撤回 (\\d+) 处）$",
+    [
+      0,
+      1
+    ],
+    "保留所選，撤回未選（保留 {0} 處 / 撤回 {1} 處）",
+    "Keep selected, revert unchecked ({0} kept / {1} reverted)",
+    "選択を残し未選択を戻す（残す{0}件 / 戻す{1}件）",
+    "Conserver la sélection, annuler le reste ({0} gardé(s) / {1} annulé(s))",
+    "Conservar selección, revertir el resto ({0} conservado(s) / {1} revertido(s))"
+  ],
+  [
+    "^应用所选提案 \\((\\d+)\\)$",
+    [
+      0
+    ],
+    "套用所選提案 ({0})",
+    "Apply selected proposals ({0})",
+    "選択した提案を適用 ({0})",
+    "Appliquer les propositions ({0})",
+    "Aplicar propuestas ({0})"
+  ],
+  [
+    "^(.+?)整套文案$",
+    [
+      0
+    ],
+    "{0} 整套文案",
+    "{0} full copy set",
+    "{0}の全テキスト",
+    "{0} : tout le texte",
+    "{0}: todo el texto"
+  ],
+  [
+    "^复制备选标题 (\\d+)$",
+    [
+      0
+    ],
+    "複製備選標題 {0}",
+    "Copy alternate title {0}",
+    "候補タイトル{0}をコピー",
+    "Copier le titre alternatif {0}",
+    "Copiar título alternativo {0}"
+  ],
+  [
+    "^移除 (.+)$",
+    [
+      0
+    ],
+    "移除 {0}",
+    "Remove {0}",
+    "{0}を削除",
+    "Retirer {0}",
+    "Quitar {0}"
   ]
 ]

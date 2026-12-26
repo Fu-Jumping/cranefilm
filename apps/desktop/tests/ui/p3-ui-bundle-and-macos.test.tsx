@@ -386,7 +386,8 @@ describe("Stage 4 Wave B1 (S4-6): U-212..U-214 UI regressions", () => {
     });
 
     render(<LibraryPage />);
-    const openCleanBtn = await screen.findByRole("button", { name: "清理孤立文件" });
+    fireEvent.click(await screen.findByTestId("library-maintenance-menu-btn"));
+    const openCleanBtn = await screen.findByTestId("library-clean-btn");
     fireEvent.click(openCleanBtn);
 
     const summary = await screen.findByTestId("library-clean-orphans-summary");

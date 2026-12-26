@@ -192,20 +192,12 @@ describe("SW-P0-08 / SW-P0-09 / SW-P0-10 · 暗房按钮语义、弹层焦点闭
     installDesktopStub({ apiRequest: api });
 
     render(<GenerationPage />);
-    const ingestTrigger = await screen.findByTestId("gen-ingest-open");
-    await user.click(ingestTrigger);
-
-    const ingestDialog = await screen.findByRole("dialog", { name: "导入素材" });
-    expect(ingestDialog).toBeInTheDocument();
-    // 焦点进入弹窗内
-    expect(ingestDialog.contains(document.activeElement)).toBe(true);
-    // 按 Esc 关闭后归还焦点
-    await user.keyboard("{Escape}");
-    expect(screen.queryByTestId("gen-ingest-dialog")).not.toBeInTheDocument();
-    expect(document.activeElement).toBe(ingestTrigger);
+    // S2B：暗房重复导入弹窗已迁出至素材库；验证灯箱焦点陷阱与 Esc/遮罩关闭
+    expect(screen.queryByTestId("gen-ingest-open")).not.toBeInTheDocument();
+    expect(screen.getByTestId("gen-goto-library-import")).toBeInTheDocument();
 
     // 打开灯箱并用遮罩 mouseDown 关闭
-    const lightboxTrigger = screen.getByTestId("gen-open-lightbox");
+    const lightboxTrigger = await screen.findByTestId("gen-open-lightbox");
     await user.click(lightboxTrigger);
     const lightboxBackdrop = await screen.findByRole("dialog", { name: "全屏预览" });
     fireEvent.mouseDown(lightboxBackdrop);
@@ -275,7 +267,8 @@ describe("SW-P0-09 / SW-P0-11 / SW-P1-26 / SW-P2-06 · 素材库竞态、取消�
     // SW-P0-11: selectFiles() 取消返回 [] 不得打开隐藏 fileInput
     const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
     const clickSpy = vi.spyOn(fileInput, "click");
-    await user.click(screen.getByRole("button", { name: "导入参考图片" }));
+    await user.click(screen.getByTestId("library-media-ingest"));
+    await user.click(screen.getByTestId("library-import-ref-images"));
     expect(selectFilesMock).toHaveBeenCalledOnce();
     expect(clickSpy).not.toHaveBeenCalled();
 
@@ -335,7 +328,7 @@ describe("SW-P0-09 / SW-P0-11 / SW-P1-26 / SW-P2-06 · 素材库竞态、取消�
     expect(await screen.findByText("主角设定原图")).toBeInTheDocument();
 
     // SW-P1-26: 不再存在内联 style.background 阻断悬停态
-    expect(screen.getByRole("button", { name: "导入参考图片" }).style.background).toBe("");
+    expect(screen.getByTestId("library-media-ingest").style.background).toBe("");
 
     // SW-P2-06: 不同筛选页签显示独立空态文案
     await user.click(screen.getByRole("tab", { name: /自生素材/u }));
@@ -345,7 +338,8 @@ describe("SW-P0-09 / SW-P0-11 / SW-P1-26 / SW-P2-06 · 素材库竞态、取消�
     await user.click(screen.getByRole("tab", { name: /全部/u }));
 
     // SW-P0-09: 清理弹窗内部展示 role="alert" 且支持 Esc 关闭
-    await user.click(screen.getByRole("button", { name: "清理孤立文件" }));
+    await user.click(screen.getByTestId("library-maintenance-menu-btn"));
+    await user.click(screen.getByTestId("library-clean-btn"));
     const cleanDialog = screen.getByRole("dialog", { name: "清理孤图" });
     await user.click(within(cleanDialog).getByRole("button", { name: "清理" }));
     expect(await within(cleanDialog).findByRole("alert")).toHaveTextContent("清理接口被拒绝");
@@ -403,7 +397,7 @@ describe("SW-P1-08 · 只读保护模式（GenerationPage / LibraryPage / Genera
     // 1. GenerationPage
     const genView = render(<GenerationPage />);
     expect(await screen.findByTestId("gen-readonly-banner")).toBeInTheDocument();
-    expect(screen.getByTestId("gen-ingest-open")).toBeDisabled();
+    expect(screen.getByTestId("gen-goto-library-import")).toBeInTheDocument();
     expect(screen.getByTestId("gen-pick-select")).toBeDisabled();
     expect(screen.getByTestId("gen-review-accepted")).toBeDisabled();
     expect(screen.getByTestId("gen-defect-input")).toBeDisabled();
@@ -413,8 +407,9 @@ describe("SW-P1-08 · 只读保护模式（GenerationPage / LibraryPage / Genera
     // 2. LibraryPage
     const libView = render(<LibraryPage />);
     expect(await screen.findByTestId("library-readonly-banner")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "导入参考图片" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "清理孤立文件" })).toBeDisabled();
+    expect(screen.getByTestId("library-media-ingest")).toBeDisabled();
+    await user.click(screen.getByTestId("library-maintenance-menu-btn"));
+    expect(screen.getByTestId("library-clean-btn")).toBeDisabled();
     expect(screen.getByRole("button", { name: "指派" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /查看大图/u })).not.toBeDisabled();
     libView.unmount();
@@ -564,15 +559,9 @@ describe("SW-P1-03 / SW-P1-07 / SW-P1-23 / SW-P1-25 · 状态同步、跨项目�
       await Promise.resolve();
     });
 
-    // 4. 按文件模式具备文本路径输入框并正常提交
-    await user.click(screen.getByTestId("gen-ingest-open"));
-    const ingestDialog = await screen.findByTestId("gen-ingest-dialog");
-    await user.click(within(ingestDialog).getByRole("tab", { name: "按文件" }));
-    await user.type(screen.getByTestId("gen-ingest-file-path-input"), "/ext/manual-frame.png");
-    await user.click(screen.getByTestId("gen-ingest-add-file-path"));
-    await user.click(screen.getByTestId("gen-ingest-submit"));
-    await waitFor(() => expect(ingestPayload).not.toBeNull());
-    expect(ingestPayload).toMatchObject({ mode: "files", files: ["/ext/manual-frame.png"] });
+    // 4. S2B：重复导入弹窗已迁出至素材库，选片与任务页仅保留单入口跳转按钮
+    expect(screen.queryByTestId("gen-ingest-open")).not.toBeInTheDocument();
+    expect(screen.getByTestId("gen-goto-library-import")).toBeInTheDocument();
   });
 
   it("SW-P1-07 / SW-P1-25: 切换项目关闭扩展弹窗；即梦首报失败或清空重写后可自动重报；外链确认层级高于扩展遮罩", async () => {

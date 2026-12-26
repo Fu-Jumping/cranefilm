@@ -1,6 +1,6 @@
 // 暗房青蓝四区桌面壳层：
 // - 38px 顶栏（回到主页 / 项目位置 / 项目下拉切换含全量最近项目 / 唯一「项目配置」文字按钮 / 面包屑 / 未保存红点 / 后台生成胶囊 / 快捷命令搜索 Ctrl+K）
-// - 50px 左侧图标轨（工作流 → 分隔线 → 项目总览 → 集中审核(计数徽标) → 暗房选片(状态点) → 素材库 → 底部语言、主题切换与设置；悬停/聚焦均显示 data-tip 气泡）
+// - 50px 左侧图标轨（工作流 → 分隔线 → 项目总览 → 改稿确认(计数徽标) → 选片与任务(状态点) → 素材库 → 底部语言、主题切换与设置；悬停/聚焦均显示 data-tip 气泡）
 // - 50px L 形底部 7 步工作流步骤条（图标 + 短中文标签 + data-tip 悬停/聚焦提示）
 import {
   ChevronDown,
@@ -55,8 +55,8 @@ interface SideLink {
 
 const projectLinks: readonly SideLink[] = [
   { route: "overview", label: "项目总览", icon: LayoutDashboard },
-  { route: "review", label: "集中审核", icon: ClipboardCheck },
-  { route: "generation", label: "暗房选片", icon: ListChecks },
+  { route: "review", label: "改稿确认", icon: ClipboardCheck },
+  { route: "generation", label: "选片与任务", icon: ListChecks },
   { route: "library", label: "素材库", icon: Images },
 ];
 
@@ -74,9 +74,9 @@ export const stepLinks: ReadonlyArray<{ route: StepRoute; label: string; shortLa
 /** 顶栏面包屑页面名映射。 */
 export const pageTitles: Record<ProjectRoute, string> = {
   overview: "项目总览",
-  review: "集中审核",
+  review: "改稿确认",
   library: "素材库",
-  generation: "暗房选片",
+  generation: "选片与任务",
   planning: "策划与剧本",
   settings: "世界设定",
   storyboard: "分镜与镜头",

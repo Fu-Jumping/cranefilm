@@ -549,10 +549,25 @@ describe("Track C 回归测试", () => {
 
     const first = render(<PublishWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
     await screen.findByTestId("publish-workspace");
+    // S2B：未选封面时禁用「裁切封面」按钮并显示提示
+    expect(screen.getByTestId("publish-open-crop-modal")).toBeDisabled();
+    expect(screen.getByTestId("publish-cover-empty-hint")).toHaveTextContent("请先选择一张封面图");
+    first.unmount();
+
+    const bundleWithErrSources = createEmptyPublishBundle();
+    bundleWithErrSources.cover.masterCoverRelPath = "02_世界设定/主角.png";
+    installDesktopStub({
+      apiRequest: routingApiRequest([
+        { method: "GET", path: "/api/settings/write-mode", respond: () => okBody({ mode: "approval", source: "settings", envVar: "AVW_DESKTOP_WRITE_MODE" }) },
+        { method: "GET", path: "/api/publish", respond: () => okBody(makePublishPayload(bundleWithErrSources)) },
+        { method: "GET", path: "/api/publish/cover/sources", respond: () => errorBody("sources-err", "无法枚举封面底图") },
+      ]),
+    });
+    const second = render(<PublishWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
+    await screen.findByTestId("publish-workspace");
     fireEvent.click(screen.getByTestId("publish-open-crop-modal"));
     expect(await screen.findByTestId("crop-sources-error")).toHaveTextContent("无法枚举封面底图");
-    expect(screen.getByTestId("crop-export-btn")).toBeDisabled();
-    first.unmount();
+    second.unmount();
 
     const bundleWithCover = createEmptyPublishBundle();
     bundleWithCover.cover.masterCoverRelPath = "02_世界设定/主角.png";
@@ -633,7 +648,8 @@ describe("Track C 回归测试", () => {
     refreshShellStatus();
     render(<LibraryPage />);
     fireEvent.click(await screen.findByTestId("library-media-ingest"));
-    fireEvent.click(screen.getByRole("button", { name: "重连原图" }));
+    fireEvent.click(screen.getByTestId("library-maintenance-menu-btn"));
+    fireEvent.click(screen.getByTestId("library-relink-btn"));
     expect(screen.getByTestId("library-ingest-select-dir")).toBeEnabled();
     expect(screen.getByTestId("library-select-relink-dir")).toBeEnabled();
 
