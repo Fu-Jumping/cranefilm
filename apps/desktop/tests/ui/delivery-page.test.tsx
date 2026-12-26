@@ -250,7 +250,7 @@ function renderDelivery(options: PageOptions = {}) {
     return errorBody("unexpected-api", method + " " + path);
   });
   installDesktopStub({ apiRequest: api });
-  const mounted = render(<SequencePage loadDocuments={async () => ({ documents: [] })} />);
+  const mounted = render(<SequencePage loadDocuments={async () => ({ documents: [] })} params={{ view: "delivery" }} />);
   return {
     api,
     mounted,
@@ -343,7 +343,7 @@ describe("交付页 · 导出回执", () => {
     expect(screen.getByTestId("export-jianying-unverified")).toHaveTextContent("未验证");
     expect(screen.getByTestId("export-receipt-title")).toHaveTextContent("导出完成");
     // 技术明细默认收起，回执 id 与确认版本指纹只在里面。
-    const details = screen.getByText("导出明细").closest("details")!;
+    const details = within(receiptEl).getByText("导出技术明细").closest("details")!;
     expect(details).not.toHaveAttribute("open");
     const taskId = screen.getByTestId("export-receipt-id").textContent!.split("：")[1]!;
     expect(taskId).toMatch(/^export-\d+$/u);
@@ -426,12 +426,15 @@ describe("交付页 · 下一步与需要重看", () => {
     const nextSteps = screen.getByTestId("export-next-steps");
     const locate = within(nextSteps).getByRole("button", { name: "定位缺片" });
     fireEvent.click(locate);
+    await flush();
+    await advance(50);
     const rows = screen.getAllByTestId("sequence-row");
     expect(rows[0]).not.toHaveAttribute("data-missing");
     expect(rows[1]).toHaveAttribute("data-missing", "true");
     expect(rows[1]).toHaveFocus();
 
-    fireEvent.click(within(nextSteps).getByRole("button", { name: "去审核" }));
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
+    fireEvent.click(within(screen.getByTestId("export-next-steps")).getByRole("button", { name: "去审核" }));
     expect(window.location.hash).toBe("#/review");
   });
 

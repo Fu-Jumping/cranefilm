@@ -55,7 +55,7 @@ it("真实本地链：热退出暂存恢复 → 直接保存正式版本 → 预
     fireEvent.click(screen.getByTestId("tree-add-shot-001"));
     const end = screen.getByTestId("segment-trim-end");
     fireEvent.change(end, { target: { value: "2" } });
-    expect(screen.getByTestId("export-trigger")).toBeDisabled();
+    expect(screen.getByTestId("step6-export-status-light")).toHaveTextContent("未保存");
     expect(existsSync(sequenceFilePath(fixture.projectRoot))).toBe(false);
     first.unmount();
     await session.tasks!.whenSettled();
@@ -71,9 +71,10 @@ it("真实本地链：热退出暂存恢复 → 直接保存正式版本 → 预
     render(<SequencePage loadDocuments={async () => ({ documents: [] })} />);
     await waitFor(() => expect(screen.getByTestId("sequence-stash-restored")).toBeInTheDocument());
     expect(screen.getByTestId("segment-trim-end")).toHaveValue(2);
-    expect(screen.getByTestId("export-trigger")).toBeDisabled();
+    expect(screen.getByTestId("step6-export-status-light")).toHaveTextContent("未保存");
     fireEvent.click(screen.getByTestId("sequence-save"));
-    await waitFor(() => expect(screen.getByTestId("sequence-saved-notice")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("已保存"));
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     expect(screen.getByTestId("route-cross-platform")).toBeChecked();
     expect(screen.getByTestId("route-ffmpeg-mp4")).toBeChecked();
     // 测试环境未随附 ffmpeg.exe，取消直出 MP4 后应立即允许导出跨平台交付包
@@ -95,7 +96,8 @@ it("真实本地链：热退出暂存恢复 → 直接保存正式版本 → 预
     const snapshotBytes = readFileSync(snapshotFile, "utf8");
     expect(JSON.parse(snapshotBytes).sequenceFingerprint).toBe((exported.body as { sequenceFingerprint: string }).sequenceFingerprint);
 
-    // 外部写入修改正式顺序表后，旧指纹保存必须被并发冲突拒绝且不覆盖外部内容。
+    // 切回精调段后，外部写入修改正式顺序表，旧指纹保存必须被并发冲突拒绝且不覆盖外部内容。
+    fireEvent.click(screen.getByTestId("step6-stage-edit"));
     const external = await writeSequenceTable(fixture.projectRoot, { segments: [{ shotId: "shot-002", storyboardIds: [] }] });
     expect(external.ok).toBe(true);
     const formalBytes = readFileSync(sequenceFilePath(fixture.projectRoot), "utf8");
@@ -108,7 +110,7 @@ it("真实本地链：热退出暂存恢复 → 直接保存正式版本 → 预
     fireEvent.click(screen.getByTestId("sequence-discard"));
     fireEvent.click(screen.getByTestId("sequence-reload"));
     await waitFor(() => expect(screen.getByTestId("sequence-row")).toHaveAttribute("data-shot-id", "shot-002"));
-    await waitFor(() => expect(screen.getByTestId("sequence-confirmed-state")).toHaveTextContent("已保存，可导出"));
+    await waitFor(() => expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("已保存"));
 
     expect(guard.mock.calls.length).toBeGreaterThan(0);
     expect(guard.mock.calls.every(([url]) => [...localOrigins].some((origin) => String(url).startsWith(`${origin}/`)))).toBe(true);

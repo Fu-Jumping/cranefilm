@@ -444,7 +444,7 @@ describe("Step 6 多轨音频 UI（三轨时间线 · 检查器 · 导入 · 撤
     });
 
     // 7. 60 步撤销 / 重做（撤销刚导入的片段 -> 重做恢复）
-    expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("待保存");
+    expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("未保存");
     fireEvent.click(screen.getByTestId("sequence-undo"));
     expect(screen.getByTestId("audio-lane-dubbing")).not.toHaveTextContent("imported_voice_04");
 
@@ -782,7 +782,7 @@ describe("Step 6 多轨音频 UI（三轨时间线 · 检查器 · 导入 · 撤
     expect(videoHeaderLabel).toHaveAttribute("title", "视频主轨");
 
     const css = readFileSync(path.resolve(import.meta.dirname, "..", "..", "src/ui/design/v5/views-delivery.css"), "utf8");
-    expect(css).toContain("--prod-tl-head-w: 136px;");
+    expect(css).toContain("--prod-tl-head-w: 156px;");
     expect(css).toMatch(/\.prod-sub-lane-title\s*\{[^}]*flex:\s*1 1 auto;[^}]*overflow:\s*hidden;/s);
     expect(css).toMatch(/\.prod-video-lane-title\s*\{[^}]*flex:\s*1 1 auto;[^}]*overflow:\s*hidden;/s);
     expect(css).toMatch(/\.prod-sub-lane-title\s*>\s*span\s*\{[^}]*min-inline-size:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s);

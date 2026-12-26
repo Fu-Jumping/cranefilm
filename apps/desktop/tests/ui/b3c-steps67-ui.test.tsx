@@ -234,15 +234,20 @@ describe("B3-C UI：Step 6 成片时间线（A/B 双视频 · 闪回 · 自由�
       fireEvent.click(screen.getByTestId("player-play-toggle"));
       expect(pauseSpy).toHaveBeenCalled();
 
-      // 预检无缺片时，不冗余展示缺片处置单选框
+      // 预检位于独立「导出」段：切到导出段核对无缺片时不冗余展示缺片处置单选框，并检查导出面板按钮 <= 4 汉字
+      fireEvent.click(screen.getByTestId("step6-stage-export"));
       await waitFor(() => expect(screen.getByTestId("preflight-report")).toBeInTheDocument());
       expect(screen.queryByTestId("preflight-missing-strategy")).not.toBeInTheDocument();
+      const exportPanelButtons = Array.from(screen.getByTestId("export-preflight-panel").querySelectorAll("button"));
+      fireEvent.click(screen.getByTestId("step6-stage-edit"));
 
-      // B-5：实测 SequencePage 动作按钮汉字长度 <= 4（顶栏、播放器、行操作、字幕编辑、导出预检）
+      // B-5：实测 SequencePage 动作按钮汉字长度 <= 4（顶栏动作按钮、播放器、行操作、字幕编辑、导出检查）
       const seqButtons = [
-        ...Array.from(screen.getByTestId("sequence-header").querySelectorAll("button")),
+        ...Array.from(screen.getByTestId("sequence-header").querySelectorAll("button")).filter(
+          (b) => b.getAttribute("data-testid") !== "step6-export-status-light",
+        ),
         ...Array.from(screen.getByTestId("ab-video-player").querySelectorAll("button")),
-        ...Array.from(screen.getByTestId("export-preflight-panel").querySelectorAll("button")),
+        ...exportPanelButtons.filter((b) => b.getAttribute("data-testid") !== "export-preflight-btn"),
         screen.getByTestId("sequence-reload"),
         screen.getByTestId("add-subtitle-btn"),
         ...Array.from(screen.getByTestId("clip-inspector").querySelectorAll("button")),

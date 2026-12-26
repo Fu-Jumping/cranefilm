@@ -957,15 +957,17 @@ describe("F3e Step 6 NLE / audio / subtitle regressions", () => {
     setOpenSummary(projA);
     installDesktopStub({ apiRequest: routingApiRequest(baseRoutes(view)) });
     const { rerender, container } = render(<SequencePage initialRoughCutEnabled params={{ view: "delivery" }} />);
+    await waitFor(() => expect(screen.getByTestId("step6-export-stage")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("step6-stage-edit"));
     await waitFor(() => expect(screen.getByTestId("sequence-add-narrow-select")).toBeInTheDocument());
-
-    await waitFor(() => expect(container.querySelector(".prod-inspector")).toHaveClass("is-drawer-open"));
+    expect(container.querySelector(".prod-bin")).not.toBeNull();
     fireEvent.change(screen.getByTestId("sequence-add-narrow-select"), { target: { value: "shot-009" } });
 
     act(() => {
       setOpenSummary(projB);
     });
     rerender(<SequencePage initialRoughCutEnabled params={{ view: "delivery" }} />);
+    fireEvent.click(screen.getByTestId("step6-stage-edit"));
     await waitFor(() => expect(screen.getByTestId("sequence-add-narrow-select")).toHaveValue("shot-001"));
     fireEvent.click(screen.getByTestId("sequence-add-narrow-button"));
     await waitFor(() => expect(screen.getByTestId("sequence-row")).toHaveAttribute("data-shot-id", "shot-001"));

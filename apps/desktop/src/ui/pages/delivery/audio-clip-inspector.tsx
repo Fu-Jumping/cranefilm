@@ -478,7 +478,7 @@ export function AudioClipInspector({
             value={endDraft}
           />
         </label>
-        <label className="prod-audio-timing-field">
+        <label className="prod-audio-timing-field prod-audio-timing-field--wide">
           <span className="prod-audio-timing-head">
             <span className="prod-audio-timing-label">{t("源入点(s)")}</span>
             <code className="prod-audio-timing-tc">

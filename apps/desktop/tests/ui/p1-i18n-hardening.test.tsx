@@ -495,16 +495,16 @@ describe("Wave D2b S2-14 Phase 1a — i18n hardening (U-095 / U-096 / U-097)", (
     await waitFor(() => expect(saveBtn).not.toBeDisabled());
     fireEvent.click(saveBtn);
 
-    const savedNoticeEl = await screen.findByTestId("sequence-saved-notice");
-    expect(savedNoticeEl.textContent).toContain(formatTimestamp(SAMPLE_ISO, "zh-CN"));
+    const saveStatusEl = await screen.findByTestId("sequence-save-status");
+    await waitFor(() => expect(saveStatusEl.getAttribute("title") ?? "").toContain(formatTimestamp(SAMPLE_ISO, "zh-CN")));
 
     act(() => setLocaleMode("en"));
     await waitFor(() =>
-      expect(screen.getByTestId("sequence-saved-notice").textContent).toContain(formatTimestamp(SAMPLE_ISO, "en")),
+      expect(screen.getByTestId("sequence-save-status").getAttribute("title") ?? "").toContain(formatTimestamp(SAMPLE_ISO, "en")),
     );
     act(() => setLocaleMode("fr"));
     await waitFor(() =>
-      expect(screen.getByTestId("sequence-saved-notice").textContent).toContain(formatTimestamp(SAMPLE_ISO, "fr")),
+      expect(screen.getByTestId("sequence-save-status").getAttribute("title") ?? "").toContain(formatTimestamp(SAMPLE_ISO, "fr")),
     );
     seq.unmount();
   });

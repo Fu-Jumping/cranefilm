@@ -179,14 +179,16 @@ describe("F-P1-10 / F-P1-18 / F-P1-19：Step 6 UI 修复", () => {
     expect(loadDocuments).not.toHaveBeenCalled();
     expect(document.querySelector(".delivery-documents")).toBeNull();
 
-    // F-P1-19：默认 EDL 模式下提供按内容树一键导出
+    // F-P1-19：默认 EDL 模式下切至「导出」段提供按镜头直接导出
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     const quickBtn = screen.getByTestId("sequence-populate-export");
     expect(quickBtn).toBeEnabled();
     fireEvent.click(quickBtn);
     await waitFor(() => expect(putCalls).toHaveLength(1));
     await waitFor(() => expect(exportCalls).toHaveLength(1));
 
-    // 响应 avw:project-config-updated 事件实时切换画幅与模式
+    // 响应 avw:project-config-updated 事件实时切换画幅与模式（切回精调段检查播放器）
+    fireEvent.click(screen.getByTestId("step6-stage-edit"));
     act(() => {
       window.dispatchEvent(new CustomEvent("avw:project-config-updated", { detail: { roughCutEnabled: true, aspectRatio: "21:9", fps: 30 } }));
     });

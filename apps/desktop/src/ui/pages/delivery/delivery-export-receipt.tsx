@@ -84,7 +84,7 @@ export function DeliveryExportReceipt({
       await navigator.clipboard.writeText(receipt.exportDir);
       setCopyNotice("已复制路径");
     } catch {
-      setCopyNotice("复制失败，请在「导出明细」查看路径");
+      setCopyNotice("复制失败，请在「导出技术明细」查看路径");
     }
   };
 
@@ -178,32 +178,32 @@ export function DeliveryExportReceipt({
           )}
         </div>
       )}
-      <details className="mt-2 border-t border-dashed border-[var(--wb-hairline)] pt-1.5">
-        <summary className="text-ink-muted text-label-xs w-fit cursor-pointer">导出明细</summary>
-        <dl className="text-code-sm mt-1 space-y-0.5">
+      <details className="mt-2 border-t border-dashed border-[var(--wb-hairline)] pt-2" data-testid="export-receipt-tech-details">
+        <summary className="text-ink-muted text-[12px] w-fit cursor-pointer">导出技术明细</summary>
+        <dl className="text-code-sm mt-1.5 space-y-0.5">
           <div data-testid="export-receipt-id">任务 ID：{taskId}</div>
-          <div data-testid="export-receipt-version">确认版本：{receipt.sequenceFingerprint ?? "无"}</div>
+          <div data-testid="export-receipt-version">校验号：{receipt.sequenceFingerprint ?? "无"}</div>
           <div className="flex gap-2">
-            <dt className="text-ink-secondary w-20 shrink-0">素材包</dt>
+            <dt className="text-ink-secondary w-24 shrink-0">素材包</dt>
             <dd className="break-all font-mono" data-testid="export-receipt-dir">{receipt.exportDir}</dd>
           </div>
           <div className="flex gap-2">
-            <dt className="text-ink-secondary w-20 shrink-0">清单</dt>
+            <dt className="text-ink-secondary w-24 shrink-0">清单</dt>
             <dd className="break-all font-mono">{receipt.manifestPath}</dd>
           </div>
           <div className="flex gap-2">
-            <dt className="text-ink-secondary w-20 shrink-0">顺序说明</dt>
+            <dt className="text-ink-secondary w-24 shrink-0">顺序说明</dt>
             <dd className="break-all font-mono">{receipt.instructionsPath}</dd>
           </div>
           {receipt.otioPath !== undefined && (
             <div className="flex gap-2">
-              <dt className="text-ink-secondary w-28 shrink-0">OTIO（剪辑工程）</dt>
+              <dt className="text-ink-secondary w-36 shrink-0">通用剪辑工程（OTIO）</dt>
               <dd className="break-all font-mono" data-testid="export-receipt-otio">{receipt.otioPath}</dd>
             </div>
           )}
           {receipt.fcp7XmlPath !== undefined && (
             <div className="flex gap-2">
-              <dt className="text-ink-secondary w-28 shrink-0">FCP XML（剪辑工程）</dt>
+              <dt className="text-ink-secondary w-36 shrink-0">通用剪辑工程（FCP7 XML）</dt>
               <dd className="break-all font-mono">{receipt.fcp7XmlPath}</dd>
             </div>
           )}
@@ -242,16 +242,20 @@ export function DeliveryExportReceipt({
         </dl>
       </details>
       {receipt.jianying.generated ? (
-        <p className="text-body-sm mt-1.5 flex flex-wrap items-center gap-2" data-testid="export-jianying-ok">
-          <span>
-            剪映草稿：<span className="font-mono">{receipt.jianying.draftName}</span>
-            {receipt.jianying.warnings !== undefined && receipt.jianying.warnings.length > 0 && (
-              <span className="text-ink-secondary">（{receipt.jianying.warnings.join("；")}）</span>
-            )}
-            ，请在剪映中核对
-          </span>
-          <Badge variant="outline" data-testid="export-jianying-unverified">未验证</Badge>
-        </p>
+        <div className="text-body-sm mt-2 space-y-0.5" data-testid="export-jianying-ok">
+          <p className="flex flex-wrap items-center gap-2">
+            <span>
+              剪映草稿：<span className="font-mono">{receipt.jianying.draftName}</span>
+              {receipt.jianying.warnings !== undefined && receipt.jianying.warnings.length > 0 && (
+                <span className="text-ink-secondary">（{receipt.jianying.warnings.join("；")}）</span>
+              )}
+            </span>
+            <Badge variant="outline" data-testid="export-jianying-unverified">未验证</Badge>
+          </p>
+          <p className="text-ink-secondary text-[12px]" data-testid="export-jianying-unverified-note">
+            尚未在剪映软件内实测打开，请打开后核对
+          </p>
+        </div>
       ) : showJianyingDegraded ? (
         <div className="bg-[var(--diff-warn-bg)] border border-[var(--diff-warn-border)] mt-1.5 rounded-md px-2 py-1.5" data-testid="export-jianying-degraded">
           <p className="text-body-sm font-medium text-[var(--diff-warn-ink)]">

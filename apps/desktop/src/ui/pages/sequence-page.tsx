@@ -11,17 +11,19 @@ import {
   Eraser,
   ExternalLink,
   Film,
+  FolderOpen,
   LayoutGrid,
-  Lock,
   Music,
   PanelLeft,
   PanelRight,
+  Play,
   Plus,
   Redo2,
   RotateCcw,
   Save,
   Scissors,
   Send,
+  SlidersHorizontal,
   Subtitles,
   Trash2,
   Undo2,
@@ -36,6 +38,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { IconBranch, IconExport, IconSequence } from "../components/icons.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import { ExternalHandoffButton } from "../components/workspace/external-handoff-button.js";
+import { ReadonlyBanner } from "../components/workspace/readonly-banner.js";
 import { StagePips } from "../components/stage-pips.js";
 import { Badge } from "../components/ui/badge.js";
 import { Button } from "../components/ui/button.js";
@@ -92,6 +95,15 @@ import { DeliveryExportReceipt, type ExportSummaryWithV2 } from "./delivery/deli
 import { DeliveryNextSteps } from "./delivery/delivery-next-steps.js";
 import { ExportPreflightPanel, type ExportRouteSelection } from "./delivery/export-preflight-panel.js";
 import type { ReferenceViewItem } from "../lib/references-client.js";
+import type { AboutFfmpegStatus } from "../lib/types.js";
+
+type Step6Stage = "preview" | "edit" | "export";
+
+function resolveStageFromViewParam(viewParam?: "preview" | "delivery"): Step6Stage {
+  if (viewParam === "preview") return "preview";
+  if (viewParam === "delivery") return "export";
+  return "edit";
+}
 
 const MAX_UNDO_HISTORY = 60;
 const MIN_CLIP_SECONDS = 0.2;
@@ -739,6 +751,10 @@ export function SequencePage({
   const [selectedUsageId, setSelectedUsageId] = useState<string | null>(null);
   const [timelineZoom, setTimelineZoom] = useState<number>(1);
   const [dragUsageIdx, setDragUsageIdx] = useState<number | null>(null);
+  const [activeStage, setActiveStage] = useState<Step6Stage>(() => resolveStageFromViewParam(params.view));
+  const [ffmpegEnv, setFfmpegEnv] = useState<AboutFfmpegStatus | null>(null);
+  const ffmpegSeqRef = useRef(0);
+  const burnSubtitlesTouchedRef = useRef(false);
 
   const exportTracked = useTrackedTask();
   const [exportStarting, setExportStarting] = useState(false);
@@ -850,16 +866,16 @@ export function SequencePage({
   const aspectRatio = view?.aspectRatio ?? "16:9";
 
   useEffect(() => {
+    if (params.view === "preview") {
+      setActiveStage("preview");
+    } else if (params.view === "delivery") {
+      setActiveStage("export");
+    }
+  }, [params.view]);
+
+  useEffect(() => {
     if (loading || loadError !== null) return;
     if (params.view === "delivery") {
-      if (roughCutEnabled) {
-        if (narrow) {
-          setBinDrawerOpen(false);
-          setInspectorDrawerOpen(true);
-        } else {
-          setInspectorCollapsed(false);
-        }
-      }
       let flashTimer: number | null = null;
       const rafId = window.requestAnimationFrame(() => {
         const section = exportSectionRef.current;
@@ -873,7 +889,7 @@ export function SequencePage({
         if (flashTimer !== null) window.clearTimeout(flashTimer);
       };
     }
-    if (params.view === "preview" && roughCutEnabled) {
+    if (params.view === "preview") {
       const rafId = window.requestAnimationFrame(() => {
         const player = pageRef.current?.querySelector<HTMLElement>('[data-testid="ab-video-player"]');
         if (!player) return;
@@ -883,7 +899,7 @@ export function SequencePage({
       });
       return () => window.cancelAnimationFrame(rafId);
     }
-  }, [params.view, loading, loadError, roughCutEnabled, narrow]);
+  }, [params.view, loading, loadError]);
 
   const syncHistoryFlags = useCallback(() => {
     setHistoryMeta({
@@ -1023,6 +1039,9 @@ export function SequencePage({
     projectRootRef.current = summary?.projectRoot ?? "";
     recheckSeq.current += 1;
     preflightSeqRef.current += 1;
+    ffmpegSeqRef.current += 1;
+    burnSubtitlesTouchedRef.current = false;
+    setFfmpegEnv(null);
     exportTracked.clear();
     exportStartingRef.current = false;
     savingRef.current = false;
@@ -1115,6 +1134,30 @@ export function SequencePage({
     if (loading || loadError !== null) return;
     readRecheck();
   }, [loading, loadError, readRecheck]);
+
+  // 检测本机内置视频组件（FFmpeg）与中文字体可用性（修复 BUG-08：缺失时提示并避免初次默认强勾烧录字幕）
+  useEffect(() => {
+    const root = projectRootRef.current;
+    const seq = ++ffmpegSeqRef.current;
+    let cancelled = false;
+    void desktopClient
+      .getAboutInfo()
+      .then((info) => {
+        if (cancelled || seq !== ffmpegSeqRef.current || root !== projectRootRef.current) return;
+        const status = info?.ffmpeg ?? null;
+        setFfmpegEnv(status);
+        if (status !== null && (!status.available || !status.fontsAvailable) && !burnSubtitlesTouchedRef.current) {
+          setRouteSelection((prev) => (prev.burnSubtitles ? { ...prev, burnSubtitles: false } : prev));
+        }
+      })
+      .catch(() => {
+        if (cancelled || seq !== ffmpegSeqRef.current || root !== projectRootRef.current) return;
+        setFfmpegEnv(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [summary?.projectRoot]);
 
   const exportTrackedTask = exportTracked.task;
   const exportFinishedId = exportTrackedTask !== null && exportTrackedTask.state === "finished" ? exportTrackedTask.id : null;
@@ -1831,6 +1874,30 @@ export function SequencePage({
     }));
   };
 
+  const populateAllShots = (): void => {
+    if (!canEdit || availableShots.length === 0) return;
+    applyEdit((prev) => {
+      if (prev.usages.length > 0) return prev;
+      return {
+        ...prev,
+        usages: availableShots.map((shot, idx) => ({
+          usageId: nextUsageId(`usage-${String(idx + 1).padStart(3, "0")}`),
+          shotId: shot.shotId,
+          storyboardIds: [],
+          clipType: "video",
+          draftRelativePath: null,
+          trimStart: "0",
+          trimEnd: "",
+          availableDurationSnapshot: null,
+          audioEnabled: true,
+          audioVolume: 1,
+          fitModeOverride: null,
+          note: "",
+        })),
+      };
+    });
+  };
+
   const addDraftVideo = (draftRelPath: string): void => {
     const fileName = draftRelPath.split("/").pop() ?? "draft.mp4";
     applyEdit((prev) => ({
@@ -2189,7 +2256,6 @@ export function SequencePage({
     setSavedNotice(null);
   };
 
-  const confirmedReady = !loading && saveState === "idle" && !dirty && view?.sequenceFingerprint != null;
   const exportBlocked =
     isReadOnly ||
     loading ||
@@ -2209,6 +2275,7 @@ export function SequencePage({
         ? edlChecklist?.items.find((it) => it.shotId === firstMissing.shotId)
         : undefined;
       if (edlMatch) {
+        setActiveStage("edit");
         setEdlCategoryFilter("all");
         window.requestAnimationFrame(() => {
           const el = pageRef.current?.querySelector<HTMLElement>(`[data-testid="edl-checklist-item"][data-item-id="${edlMatch.id}"]`);
@@ -2218,6 +2285,7 @@ export function SequencePage({
         return;
       }
       setRoughCutEnabled(true);
+      setActiveStage("edit");
       window.requestAnimationFrame(() => {
         const row = mainRef.current?.querySelector<HTMLElement>('[data-testid="sequence-row"][data-missing="true"]');
         row?.scrollIntoView({ block: "center" });
@@ -2225,9 +2293,12 @@ export function SequencePage({
       });
       return;
     }
-    const row = mainRef.current?.querySelector<HTMLElement>('[data-testid="sequence-row"][data-missing="true"]');
-    row?.scrollIntoView({ block: "center" });
-    row?.focus();
+    setActiveStage("edit");
+    window.requestAnimationFrame(() => {
+      const row = mainRef.current?.querySelector<HTMLElement>('[data-testid="sequence-row"][data-missing="true"]');
+      row?.scrollIntoView({ block: "center" });
+      row?.focus();
+    });
   };
 
   const revealFailureDetails = (): void => {
@@ -2634,7 +2705,70 @@ export function SequencePage({
   };
 
   const statusTone = saveError !== null ? "is-danger" : saveState === "saving" ? "is-accent" : dirty ? "is-warn" : "is-ok";
-  const statusText = saveError !== null ? "保存出错" : saveState === "saving" ? "保存中…" : dirty ? "待保存" : "已保存";
+  const statusText = saveError !== null ? "保存出错" : saveState === "saving" ? "保存中…" : dirty ? "未保存" : "已保存";
+  const statusTitle =
+    savedNotice !== null
+      ? `${statusText} · ${savedNotice.count} 段 · ${formatTimestamp(savedNotice.updatedAt, effectiveLocale)}`
+      : view?.fileExists && view.updatedAt
+        ? `${statusText} · ${formatTimestamp(view.updatedAt, effectiveLocale)}`
+        : statusText;
+
+  const uniquePreflightWarningCount = useMemo(() => {
+    if (!preflight) return 0;
+    const ids = new Set<string>([
+      ...(preflight.warnings ?? []).map((w) => w.id),
+      ...(preflight.audioWarnings ?? []).map((w) => w.id),
+    ]);
+    return ids.size;
+  }, [preflight]);
+
+  const exportStatusLight: { tone: "ok" | "warn" | "danger" | "accent" | "neutral"; label: string; ariaLabel: string } = (() => {
+    if (isReadOnly) {
+      return { tone: "danger", label: t("只读不可导出"), ariaLabel: t("只读模式不可导出，点击查看导出与检查详情") };
+    }
+    if (saveState === "saving") {
+      return { tone: "accent", label: t("保存中…"), ariaLabel: t("正在保存时间线，点击查看导出状态") };
+    }
+    if (dirty) {
+      return { tone: "warn", label: t("未保存"), ariaLabel: t("有未保存改动，保存后可导出，点击前往导出") };
+    }
+    if (preflightLoading) {
+      return { tone: "accent", label: t("检查中…"), ariaLabel: t("正在执行导出前检查，点击查看详情") };
+    }
+    if (preflightError !== null) {
+      return { tone: "danger", label: t("检查失败"), ariaLabel: t("导出前检查失败，点击查看详情") };
+    }
+    if (preflight !== null) {
+      if (!preflight.canProceed && preflight.blockers.length > 0) {
+        return {
+          tone: "danger",
+          label: t("{count} 项阻断", { count: preflight.blockers.length }),
+          ariaLabel: t("导出前检查发现阻断项，点击前往导出处理"),
+        };
+      }
+      if (!preflight.canProceed) {
+        return { tone: "danger", label: t("有阻断"), ariaLabel: t("导出前检查未通过，点击前往导出处理") };
+      }
+      if (uniquePreflightWarningCount > 0) {
+        return {
+          tone: "warn",
+          label: t("{count} 项待处理", { count: uniquePreflightWarningCount }),
+          ariaLabel: t("导出前检查有提醒项，点击前往导出查看"),
+        };
+      }
+      return { tone: "ok", label: t("可导出"), ariaLabel: t("导出前检查已通过，点击前往导出") };
+    }
+    if (snapshot.usages.length === 0) {
+      if (!roughCutEnabled && availableShots.length > 0) {
+        return { tone: "accent", label: t("可按镜头导出"), ariaLabel: t("时间线为空，可前往导出按镜头直接打包") };
+      }
+      return { tone: "neutral", label: t("暂无片段"), ariaLabel: t("时间线暂无片段，点击前往导出查看说明") };
+    }
+    if (!view?.sequenceFingerprint) {
+      return { tone: "warn", label: t("待保存顺序"), ariaLabel: t("时间线尚未保存，点击前往导出查看") };
+    }
+    return { tone: "neutral", label: t("待检查"), ariaLabel: t("点击前往导出执行检查") };
+  })();
 
   const startTreeExport = async (): Promise<void> => {
     if (isReadOnly || quickExportBusy || exportStartingRef.current || (exportTask !== null && exportTask.state !== "finished") || saveState !== "idle" || loading || availableShots.length === 0) return;
@@ -2857,128 +2991,321 @@ export function SequencePage({
     confirmReloadFromDisk();
   };
 
-  const renderExportSectionCard = () => (
-    <div ref={exportSectionRef} className="prod-field-group" data-testid="export-section">
-      <div className="flex items-center gap-1.5">
-        <IconExport size={14} className="text-[var(--wb-accent)] shrink-0" />
-        <span className="text-[12px] font-semibold">导出</span>
-      </div>
-
-      <ExportPreflightPanel
-        exportDisabled={exportBlocked}
-        onChangeSelection={setRouteSelection}
-        onRunPreflight={() => void runPreflightNow()}
-        onTriggerExport={startExport}
-        preflight={preflight}
-        preflightError={preflightError}
-        preflightLoading={preflightLoading}
-        selection={routeSelection}
-        triggerTitle={isReadOnly ? "只读模式不可导出" : snapshot.usages.length === 0 ? "暂无片段" : undefined}
-      />
-      {saveError !== null && <ErrorAlert error={saveError} testId="sequence-save-error" />}
-      {exportConflict !== null && (
-        <p
-          className="text-[11.5px] text-[var(--wb-danger)] rounded border border-[var(--wb-danger)]/40 bg-[var(--diff-del-bg)] px-2.5 py-1.5"
-          data-testid="export-conflict-error"
-          role="alert"
-        >
-          {exportConflict}
-        </p>
-      )}
-      {dirty && (
-        <p className="text-[11px] text-[var(--wb-warn)]" data-testid="export-dirty-hint">
-          有未保存改动，请先保存
-        </p>
-      )}
-      {snapshot.usages.length === 0 && (
-        <div className="space-y-1.5" data-testid="export-empty-sequence-guide">
-          {!roughCutEnabled && availableShots.length > 0 ? (
-            <>
-              <p className="text-[11px] text-[var(--wb-ink-2)]">
-                可按 {availableShots.length} 个镜头直接导出
-              </p>
-              <Button
-                data-testid="sequence-populate-export"
-                disabled={isReadOnly || quickExportBusy || exportInFlight || loading || saveState !== "idle"}
-                onClick={() => void startTreeExport()}
-                size="sm"
-                variant="default"
+  const renderPreviewClipStrip = () => (
+    <div className="prod-preview-strip" data-testid="step6-preview-strip" role="region" aria-label={t("片段顺序条")}>
+      {snapshot.usages.length === 0 ? (
+        <div className="prod-preview-strip-empty">
+          <span className="text-[12px] text-[var(--wb-ink-2)]">
+            {roughCutEnabled
+              ? t("当前时间线暂无片段，切换「精调」可加入镜头（原素材不会被改动）")
+              : t("尚未开启内置粗剪；可点击上方「内置粗剪」编排顺序，或前往「导出」直接打包")}
+          </span>
+          {roughCutEnabled && availableShots.length > 0 && canEdit ? (
+            <button
+              className="prod-empty-action-btn"
+              data-testid="preview-strip-populate"
+              onClick={populateAllShots}
+              type="button"
+            >
+              <Plus aria-hidden size={13} />
+              <span>{t("填入全部镜头")}</span>
+            </button>
+          ) : !roughCutEnabled && !isReadOnly ? (
+            <button
+              className="prod-empty-action-btn"
+              data-testid="preview-strip-enable-roughcut"
+              onClick={() => void handleToggleRoughCut(true)}
+              type="button"
+            >
+              <SlidersHorizontal aria-hidden size={13} />
+              <span>{t("开启内置粗剪")}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="prod-preview-strip-list">
+          {snapshot.usages.map((usage, index) => {
+            const live = liveSegmentsForPlayer[index];
+            const win = timelineWindows[index];
+            if (!live || !win) return null;
+            const isActive = playheadSeconds >= win.startSeconds - 1e-4 && playheadSeconds < win.endSeconds - 1e-4;
+            const isSelected = selectedUsage?.usageId === usage.usageId;
+            return (
+              <button
+                className={cn(
+                  "prod-preview-pill",
+                  isActive && "is-active",
+                  isSelected && "is-selected",
+                  live.selection.status === "missing" && usage.clipType === "video" && "is-missing",
+                )}
+                data-testid={`preview-strip-clip-${index}`}
+                key={usage.usageId}
+                onClick={() => {
+                  setSelectedUsageId(usage.usageId);
+                  setSelectedAudioId(null);
+                  setSelectedSubtitleId(null);
+                  setPlayheadSeconds(win.startSeconds);
+                }}
+                type="button"
               >
-                <IconExport size={13} />
-                {quickExportBusy ? "准备中…" : "直接导出"}
-              </Button>
-            </>
-          ) : (
-            <p className="text-[11px] text-[var(--wb-ink-3)]">
-              {availableShots.length === 0
-                ? "暂无镜头，请先添加分镜"
-                : "请先添加片段"}
-            </p>
-          )}
-        </div>
-      )}
-
-      {exportTask !== null && exportTask.state !== "finished" && (
-        <div className="space-y-1.5 rounded border border-dashed border-[var(--wb-hairline-strong)] p-2" data-testid="export-progress">
-          <StagePips stages={exportTask.stages} />
-          {exportTask.progressHint !== undefined && <p className="text-[11px] text-[var(--wb-ink-2)]" data-testid="export-progress-hint">{exportTask.progressHint}</p>}
-          <button
-            className="prod-ghost-btn prod-ghost-btn--sm is-danger"
-            disabled={cancellingExport}
-            onClick={() => void handleCancelExport(exportTask.id)}
-            data-testid="export-cancel"
-            type="button"
-          >
-            <X aria-hidden size={12} />
-            <span>{cancellingExport ? "取消中…" : "取消导出"}</span>
-          </button>
-          {cancelExportError !== null && (
-            <p className="text-[11.5px] text-[var(--wb-danger)]" role="alert" data-testid="export-cancel-error">
-              {cancelExportError}
-            </p>
-          )}
-        </div>
-      )}
-
-      {receipt !== null && exportTask !== null && (
-        <DeliveryExportReceipt
-          missingShots={missingShotSummaries}
-          onHandleRecheck={() => { if (recheckFirst !== null) navigate("review", { shot: recheckFirst.shotId }); }}
-          onLocateMissing={locateMissingSegment}
-          onOpenVideosStep={() => navigate("videos")}
-          onRetryExport={startExport}
-          onReviewUnreviewed={() => navigate("review")}
-          onViewMaterials={() => navigate("publish")}
-          receipt={receipt}
-          recheckCount={recheckState === "ready" ? recheckShots.length : null}
-          recheckShots={recheckShotSummaries}
-          taskId={exportTask.id}
-        />
-      )}
-
-      {exportFailure !== null && (
-        <div className="mt-2">
-          <ErrorAlert error={{ code: exportFailure.code, message: exportFailure.message, ...errorGuidance(exportFailure.code) }} testId="export-failure" />
-          <DeliveryNextSteps
-            prefix="export-failure-next"
-            steps={[
-              { key: "retry", label: "重试导出", onSelect: startExport, disabled: exportBlocked },
-              { key: "details", label: "技术明细", onSelect: revealFailureDetails },
-              { key: "review", label: "去审核", onSelect: () => navigate("review") },
-            ]}
-            testId="export-failure-next-steps"
-          />
+                <span className="font-mono text-[12px] text-[var(--wb-ink-3)]">#{index + 1}</span>
+                <UserText as="span" className="prod-preview-pill-name">
+                  {displayNameOf(usage.shotId, usage.draftRelativePath)}
+                </UserText>
+                <span className="font-mono text-[12px] text-[var(--wb-ink-2)] tabular-nums">
+                  {win.durationSeconds.toFixed(1)}s
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
   );
 
+  const renderExportStage = () => {
+    const canQuickExportByShots = !roughCutEnabled && snapshot.usages.length === 0 && availableShots.length > 0;
+    return (
+      <div className="step6-export-shell" data-testid="step6-export-stage">
+        <div className="step6-export-grid">
+          {/* 左列：导出项勾选、字幕与视频组件检查、检查结果、唯一主导出按钮 */}
+          <section className="step6-export-card" ref={exportSectionRef} data-testid="export-section" aria-label={t("导出选项与检查")}>
+            <div className="prod-pane-head">
+              <div className="flex items-center gap-2">
+                <IconExport size={14} className="text-[var(--wb-accent)] shrink-0" />
+                <span className="text-[13px] font-semibold">{t("导出选项与检查")}</span>
+              </div>
+              <span className="text-[12px] text-[var(--wb-ink-2)] tabular-nums">
+                {snapshot.usages.length > 0
+                  ? t("{count} 段 · {dur}", { count: snapshot.usages.length, dur: formatTimecode(totalDurationSeconds, fps) })
+                  : availableShots.length > 0
+                    ? t("{count} 个镜头待编排", { count: availableShots.length })
+                    : t("暂无镜头")}
+              </span>
+            </div>
+
+            <div className="step6-export-card-body">
+              {dirty && (
+                <div className="prod-export-gate-banner" role="status">
+                  <span>{t("当前有未保存改动，请先保存后再导出")}</span>
+                  <button
+                    className="prod-empty-action-btn"
+                    disabled={!canSaveNow}
+                    onClick={() => void commitSave(snapshot)}
+                    type="button"
+                  >
+                    <Save aria-hidden size={13} />
+                    <span>{t("立即保存")}</span>
+                  </button>
+                </div>
+              )}
+
+              {snapshot.usages.length === 0 && !canQuickExportByShots && (
+                <div className="prod-empty-guide" data-testid="export-empty-sequence-guide">
+                  <p className="prod-empty-title">
+                    {availableShots.length === 0 ? t("暂无可导出镜头") : t("时间线暂无片段")}
+                  </p>
+                  <p className="prod-empty-desc">
+                    {availableShots.length === 0
+                      ? t("请先到分镜页创建镜头后再回来导出；现有文件不会被改动。")
+                      : t("你可以先填入全部镜头或切换到「精调」手动挑选；原素材安全无损。")}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {availableShots.length === 0 ? (
+                      <button className="prod-empty-action-btn" onClick={() => navigate("storyboard")} type="button">
+                        <Clapperboard aria-hidden size={13} />
+                        <span>{t("前往分镜")}</span>
+                      </button>
+                    ) : (
+                      <>
+                        {roughCutEnabled && canEdit && (
+                          <button className="prod-empty-action-btn" data-testid="export-empty-populate" onClick={populateAllShots} type="button">
+                            <Plus aria-hidden size={13} />
+                            <span>{t("填入全部镜头")}</span>
+                          </button>
+                        )}
+                        <button className="prod-ghost-btn" onClick={() => setActiveStage("edit")} type="button">
+                          <SlidersHorizontal aria-hidden size={13} />
+                          <span>{t("前往精调")}</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <ExportPreflightPanel
+                exportDisabled={exportBlocked}
+                ffmpegStatus={ffmpegEnv}
+                onBurnSubtitlesToggle={() => {
+                  burnSubtitlesTouchedRef.current = true;
+                }}
+                onChangeSelection={setRouteSelection}
+                onOpenSettings={() => navigate("app-settings")}
+                onRunPreflight={() => void runPreflightNow()}
+                onTriggerExport={startExport}
+                onTriggerQuickExport={canQuickExportByShots ? () => void startTreeExport() : undefined}
+                preflight={preflight}
+                preflightError={preflightError}
+                preflightLoading={preflightLoading}
+                quickExportBusy={quickExportBusy}
+                quickExportCount={canQuickExportByShots ? availableShots.length : undefined}
+                quickExportDisabled={isReadOnly || quickExportBusy || exportInFlight || loading || saveState !== "idle"}
+                selection={routeSelection}
+                triggerTitle={isReadOnly ? "只读模式不可导出" : snapshot.usages.length === 0 && !canQuickExportByShots ? "暂无片段" : undefined}
+              />
+
+              {saveError !== null && <ErrorAlert error={saveError} testId="sequence-save-error" />}
+              {exportConflict !== null && (
+                <p
+                  className="text-[12px] text-[var(--wb-danger)] rounded border border-[var(--wb-danger)]/40 bg-[var(--diff-del-bg)] px-3 py-2"
+                  data-testid="export-conflict-error"
+                  role="alert"
+                >
+                  {exportConflict}
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* 右列：导出进度、结果回执、待重看提示与折叠技术明细 */}
+          <aside className="step6-export-card" aria-label={t("导出结果与明细")}>
+            <div className="prod-pane-head">
+              <span className="text-[13px] font-semibold">{t("导出结果与明细")}</span>
+            </div>
+            <div className="step6-export-card-body">
+              <div className="prod-export-summary-grid">
+                <div className="prod-export-stat">
+                  <span className="prod-export-stat-label">{t("就绪片段")}</span>
+                  <strong className="prod-export-stat-value tabular-nums">{readyCount}</strong>
+                </div>
+                <div className="prod-export-stat">
+                  <span className="prod-export-stat-label">{t("缺片数")}</span>
+                  <strong className={cn("prod-export-stat-value tabular-nums", missingShotSummaries.length > 0 && "text-[var(--wb-warn)]")}>
+                    {missingShotSummaries.length}
+                  </strong>
+                </div>
+                <div className="prod-export-stat">
+                  <span className="prod-export-stat-label">{t("总时长")}</span>
+                  <strong className="prod-export-stat-value font-mono tabular-nums">
+                    {formatTimecode(totalDurationSeconds, fps)}
+                  </strong>
+                </div>
+                <div className="prod-export-stat">
+                  <span className="prod-export-stat-label">{t("画面规格")}</span>
+                  <strong className="prod-export-stat-value tabular-nums">{aspectRatio}</strong>
+                </div>
+              </div>
+
+              {recheckState === "ready" && recheck !== null && recheckShots.length > 0 && (
+                <div className="prod-field-group" data-testid="delivery-recheck" data-count={String(recheckShots.length)}>
+                  <div className="prod-shot-card-top">
+                    <span className="text-[12px] text-[var(--wb-warn)]">
+                      {`${recheckShots.length} 镜待重看 · ${recheckFirstLabel}`}
+                    </span>
+                    {recheckFirst !== null && (
+                      <button className="prod-ghost-btn prod-ghost-btn--sm" onClick={() => navigate("review", { shot: recheckFirst.shotId })} data-testid="delivery-recheck-locate" type="button">
+                        <ExternalLink aria-hidden size={12} />
+                        <span>去重看</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+              {recheckState === "error" && (
+                <div className="prod-field-group" role="status" data-testid="delivery-recheck-error">
+                  <p className="text-[12px]">重看清单读取失败（不影响导出）</p>
+                  <button className="prod-ghost-btn prod-ghost-btn--sm self-start" onClick={readRecheck} data-testid="delivery-recheck-retry" type="button">
+                    <RotateCcw aria-hidden size={12} />
+                    <span>重试</span>
+                  </button>
+                </div>
+              )}
+
+              {exportTask !== null && exportTask.state !== "finished" && (
+                <div className="space-y-2 rounded-md border border-dashed border-[var(--wb-hairline-strong)] p-3" data-testid="export-progress">
+                  <StagePips stages={exportTask.stages} />
+                  {exportTask.progressHint !== undefined && <p className="text-[12px] text-[var(--wb-ink-2)]" data-testid="export-progress-hint">{exportTask.progressHint}</p>}
+                  <button
+                    className="prod-ghost-btn prod-ghost-btn--sm is-danger"
+                    disabled={cancellingExport}
+                    onClick={() => void handleCancelExport(exportTask.id)}
+                    data-testid="export-cancel"
+                    type="button"
+                  >
+                    <X aria-hidden size={12} />
+                    <span>{cancellingExport ? "取消中…" : "取消导出"}</span>
+                  </button>
+                  {cancelExportError !== null && (
+                    <p className="text-[12px] text-[var(--wb-danger)]" role="alert" data-testid="export-cancel-error">
+                      {cancelExportError}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {receipt !== null && exportTask !== null && (
+                <DeliveryExportReceipt
+                  missingShots={missingShotSummaries}
+                  onHandleRecheck={() => { if (recheckFirst !== null) navigate("review", { shot: recheckFirst.shotId }); }}
+                  onLocateMissing={locateMissingSegment}
+                  onOpenVideosStep={() => navigate("videos")}
+                  onRetryExport={startExport}
+                  onReviewUnreviewed={() => navigate("review")}
+                  onViewMaterials={() => navigate("publish")}
+                  receipt={receipt}
+                  recheckCount={recheckState === "ready" ? recheckShots.length : null}
+                  recheckShots={recheckShotSummaries}
+                  taskId={exportTask.id}
+                />
+              )}
+
+              {exportFailure !== null && (
+                <div className="mt-1">
+                  <ErrorAlert error={{ code: exportFailure.code, message: exportFailure.message, ...errorGuidance(exportFailure.code) }} testId="export-failure" />
+                  <DeliveryNextSteps
+                    prefix="export-failure-next"
+                    steps={[
+                      { key: "retry", label: "重试导出", onSelect: startExport, disabled: exportBlocked },
+                      { key: "details", label: "技术明细", onSelect: revealFailureDetails },
+                      { key: "review", label: "去审核", onSelect: () => navigate("review") },
+                    ]}
+                    testId="export-failure-next-steps"
+                  />
+                </div>
+              )}
+
+              {receipt === null && exportFailure === null && (exportTask === null || exportTask.state === "finished") && (
+                <div className="prod-empty-guide" data-testid="export-receipt-empty">
+                  <p className="prod-empty-title">{t("尚未发起导出")}</p>
+                  <p className="prod-empty-desc">{t("左侧确认导出项与检查结果后点击导出，产物与校验明细会显示在这里；原项目不会被覆盖。")}</p>
+                </div>
+              )}
+
+              <details className="prod-advanced-details" data-testid="sequence-tech-details">
+                <summary>{t("导出技术明细")}</summary>
+                <div className="prod-advanced-body">
+                  <p className="text-[12px] font-mono text-[var(--wb-ink-2)] break-all" data-testid="sequence-confirmed-version">
+                    校验号：{view?.sequenceFingerprint ?? "未保存"}
+                  </p>
+                  <p className="text-[12px] text-[var(--wb-ink-3)]">
+                    {t("包含通用剪辑工程文件与字幕清单；剪映草稿尚未在剪映软件内实测打开，请打开后核对。")}
+                  </p>
+                </div>
+              </details>
+            </div>
+          </aside>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="pg-prod" ref={pageRef} data-testid="sequence-page">
-      {/* 顶栏（右侧动作按钮全部 <= 4 汉字） */}
+      {/* 顶栏（单处保存状态点 + 常驻导出检查状态灯 + 无重复假导出钮） */}
       <header className="ws-toolbar" data-testid="sequence-header">
         <div className="ws-toolbar-left">
-          {roughCutEnabled && (
+          {roughCutEnabled && activeStage === "edit" && (
             <button
               aria-label="收起或展开分场素材栏"
               aria-pressed={narrow ? binDrawerOpen : !binCollapsed}
@@ -3003,41 +3330,44 @@ export function SequencePage({
           )}
           <span className="toolbar-section-title">成片</span>
           <span className="text-[12px] text-[var(--wb-ink-2)] truncate max-w-44">{summary.projectName}</span>
-          <span className="inline-flex items-center gap-1 text-[11px] text-[var(--wb-ink-2)] whitespace-nowrap">
-            <IconBranch size={10} />
+          <span className="inline-flex items-center gap-1 text-[12px] text-[var(--wb-ink-2)] whitespace-nowrap">
+            <IconBranch size={11} />
             {summary.mode === "content-tree" ? `${aspectRatio} · ${fps}fps` : "旧格式"}
           </span>
-          {roughCutEnabled ? (
-            <>
-              <span className="text-[11px] text-[var(--wb-ink-2)] whitespace-nowrap">就绪 {readyCount}</span>
-              {missingShotSummaries.length > 0 && (
-                <span className="text-[11px] text-[var(--wb-warn)] font-medium whitespace-nowrap">缺片 {missingShotSummaries.length}</span>
-              )}
-              <span
-                className={cn(
-                  "text-[11px] font-medium whitespace-nowrap",
-                  statusTone === "is-danger"
-                    ? "text-[var(--wb-danger)]"
-                    : statusTone === "is-warn"
-                      ? "text-[var(--wb-warn)]"
-                      : statusTone === "is-accent"
-                        ? "text-[var(--wb-accent)]"
-                        : "text-[var(--wb-ink-2)]",
-                )}
-                data-testid="sequence-save-status"
-              >
-                {statusText}
-              </span>
-            </>
-          ) : edlLoadError !== null ? (
-            <span className="wb-status-pill is-danger" data-testid="step6-edl-progress">
-              清单读取失败
-            </span>
-          ) : (
-            <span className="text-[11px] text-[var(--wb-ink-2)] whitespace-nowrap" data-testid="step6-edl-progress">
-              核对 {edlChecklist?.checkedCount ?? 0} / {edlChecklist?.totalCount ?? 0}
+          {roughCutEnabled && (
+            <span
+              className={cn("prod-save-dot", statusTone)}
+              data-testid="sequence-save-status"
+              data-tone={statusTone}
+              title={statusTitle}
+            >
+              <span aria-hidden className="prod-status-circle" />
+              <span>{statusText}</span>
             </span>
           )}
+          {!roughCutEnabled && (
+            edlLoadError !== null ? (
+              <span className="wb-status-pill is-danger" data-testid="step6-edl-progress">
+                清单读取失败
+              </span>
+            ) : (
+              <span className="text-[12px] text-[var(--wb-ink-2)] whitespace-nowrap" data-testid="step6-edl-progress">
+                核对 {edlChecklist?.checkedCount ?? 0} / {edlChecklist?.totalCount ?? 0}
+              </span>
+            )
+          )}
+          <button
+            aria-label={exportStatusLight.ariaLabel}
+            className={cn("prod-export-light", `is-${exportStatusLight.tone}`)}
+            data-testid="step6-export-status-light"
+            data-tone={exportStatusLight.tone}
+            onClick={() => setActiveStage("export")}
+            title={exportStatusLight.ariaLabel}
+            type="button"
+          >
+            <span aria-hidden className="prod-status-circle" />
+            <span>{exportStatusLight.label}</span>
+          </button>
         </div>
         <div className="ws-toolbar-right">
           <label
@@ -3097,30 +3427,6 @@ export function SequencePage({
           )}
           <ExternalHandoffButton target="step6" testId="sequence-handoff-btn" />
           <button
-            className="prod-ghost-btn"
-            onClick={() => {
-              if (narrow) {
-                setBinDrawerOpen(false);
-                setInspectorDrawerOpen(true);
-                window.requestAnimationFrame(() => {
-                  window.setTimeout(() => {
-                    exportSectionRef.current?.scrollIntoView({ block: "nearest" });
-                  }, 200);
-                });
-              } else {
-                setInspectorCollapsed(false);
-                window.requestAnimationFrame(() => {
-                  exportSectionRef.current?.scrollIntoView({ block: "nearest" });
-                });
-              }
-            }}
-            title={t("导出")}
-            type="button"
-          >
-            <IconExport size={14} />
-            <span>{t("导出")}</span>
-          </button>
-          <button
             aria-label={t("分镜")}
             className="prod-icon-btn"
             data-testid="sequence-back-workbench"
@@ -3150,9 +3456,9 @@ export function SequencePage({
             <Send aria-hidden size={13} />
             <span>{t("发布")}</span>
           </button>
-          {roughCutEnabled && (
+          {roughCutEnabled && activeStage === "edit" && (
             <button
-              aria-label="收起或展开右侧属性导出栏"
+              aria-label="收起或展开右侧属性栏"
               aria-pressed={narrow ? inspectorDrawerOpen : !inspectorCollapsed}
               className="prod-icon-btn"
               data-testid="seq-inspector-toggle"
@@ -3184,14 +3490,7 @@ export function SequencePage({
       />
 
       {isReadOnly && (
-        <div
-          className="mx-1 flex items-center gap-2 rounded-md border border-[var(--diff-warn-border)] bg-[var(--diff-warn-bg)] px-3 py-1.5 text-[12px] text-[var(--diff-warn-ink)]"
-          data-testid="sequence-readonly-banner"
-          role="status"
-        >
-          <Lock aria-hidden className="shrink-0" size={13} />
-          <span>只读模式：仅可浏览，不可修改或导出</span>
-        </div>
+        <ReadonlyBanner canExport={false} testId="sequence-readonly-banner" />
       )}
 
       {roughCutToggleError !== null && (
@@ -3200,7 +3499,79 @@ export function SequencePage({
         </p>
       )}
 
-      {!roughCutEnabled ? (
+      {/* 三段切换：预演 / 精调 / 导出（切换保留播放进度、当前选中片段与未保存改动） */}
+      <nav
+        aria-label={t("成片阶段切换")}
+        className="prod-stage-tabs"
+        data-testid="step6-stage-tabs"
+        onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
+          const order: Step6Stage[] = ["preview", "edit", "export"];
+          const curIdx = order.indexOf(activeStage);
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            setActiveStage(order[(curIdx + 1) % order.length]!);
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            setActiveStage(order[(curIdx + order.length - 1) % order.length]!);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            setActiveStage("preview");
+          } else if (e.key === "End") {
+            e.preventDefault();
+            setActiveStage("export");
+          }
+        }}
+        role="tablist"
+      >
+        <button
+          aria-selected={activeStage === "preview"}
+          className={cn("prod-stage-tab", activeStage === "preview" && "is-active")}
+          data-testid="step6-stage-preview"
+          onClick={() => setActiveStage("preview")}
+          role="tab"
+          tabIndex={activeStage === "preview" ? 0 : -1}
+          type="button"
+        >
+          <Play aria-hidden size={14} />
+          <span>{t("预演")}</span>
+        </button>
+        <button
+          aria-selected={activeStage === "edit"}
+          className={cn("prod-stage-tab", activeStage === "edit" && "is-active")}
+          data-testid="step6-stage-edit"
+          onClick={() => setActiveStage("edit")}
+          role="tab"
+          tabIndex={activeStage === "edit" ? 0 : -1}
+          type="button"
+        >
+          <SlidersHorizontal aria-hidden size={14} />
+          <span>{t("精调")}</span>
+        </button>
+        <button
+          aria-selected={activeStage === "export"}
+          className={cn("prod-stage-tab", activeStage === "export" && "is-active")}
+          data-testid="step6-stage-export"
+          onClick={() => setActiveStage("export")}
+          role="tab"
+          tabIndex={activeStage === "export" ? 0 : -1}
+          type="button"
+        >
+          <IconExport size={14} />
+          <span>{t("导出")}</span>
+        </button>
+      </nav>
+
+      <input
+        accept=".mp3,.wav,.m4a,.aac,.ogg,.flac"
+        className="hidden"
+        data-testid="audio-file-input-fallback"
+        onChange={(e) => void handleFallbackAudioFileChange(e)}
+        ref={audioFileInputRef}
+        type="file"
+      />
+
+      {activeStage === "export" ? (
         loading ? (
           <p className="text-[12px] text-[var(--wb-ink-2)] p-4" data-testid="sequence-loading">加载中…</p>
         ) : loadError !== null ? (
@@ -3208,13 +3579,53 @@ export function SequencePage({
             <ErrorAlert error={loadError} testId="sequence-load-error" />
           </div>
         ) : (
-          <div className="step6-edl-shell" data-testid="step6-edl-checklist">
+          renderExportStage()
+        )
+      ) : !roughCutEnabled ? (
+        loading ? (
+          <p className="text-[12px] text-[var(--wb-ink-2)] p-4" data-testid="sequence-loading">加载中…</p>
+        ) : loadError !== null ? (
+          <div className="p-4">
+            <ErrorAlert error={loadError} testId="sequence-load-error" />
+          </div>
+        ) : activeStage === "preview" ? (
+          <div className="step6-preview-shell" data-testid="step6-preview-stage">
+            <section className="prod-stage prod-stage--hero">
+              <AbVideoPlayer
+                aspectRatio={aspectRatio}
+                audioLaneState={audioLaneState}
+                audioTracks={mixerAudioTracks}
+                emptyActionLabel={!isReadOnly ? t("开启内置粗剪") : undefined}
+                fps={fps}
+                isPreviewStage
+                onEmptyAction={!isReadOnly ? () => void handleToggleRoughCut(true) : undefined}
+                onLocateShot={(shotId) => navigate("storyboard", { shot: shotId })}
+                onPlayheadChange={setPlayheadSeconds}
+                playheadSeconds={playheadSeconds}
+                projectRoot={summary.projectRoot}
+                segments={liveSegmentsForPlayer}
+                subtitles={liveResolvedSubtitles.active}
+              />
+            </section>
+            {renderPreviewClipStrip()}
+          </div>
+        ) : (
+          <div className="step6-edl-shell step6-edl-shell--full" data-testid="step6-edl-checklist">
             <section className="step6-edl-pane" aria-label="剪映后期剪辑清单">
               <div className="prod-pane-head" title={edlChecklist?.edlRelPath ?? "06_执行计划/03_剪映后期剪辑清单.md"}>
                 <div className="flex items-center gap-2">
                   <ClipboardCheck size={14} className="text-[var(--wb-accent)] shrink-0" />
-                  <span className="text-[12.5px] font-semibold">剪映后期剪辑清单</span>
+                  <span className="text-[13px] font-semibold">剪映后期剪辑清单</span>
                 </div>
+                {recheckState === "ready" && recheck !== null && recheckShots.length > 0 && (
+                  <button
+                    className="prod-ghost-btn prod-ghost-btn--sm is-warn"
+                    onClick={() => setActiveStage("export")}
+                    type="button"
+                  >
+                    <span>{t("{count} 镜待重看", { count: recheckShots.length })}</span>
+                  </button>
+                )}
               </div>
               <div className="step6-edl-filters" role="tablist" aria-label="后期事项分类筛选">
                 {edlCategories.map((cat) => (
@@ -3244,8 +3655,30 @@ export function SequencePage({
                     </button>
                   </div>
                 ) : filteredEdlItems.length === 0 ? (
-                  <div className="p-6 text-center text-[12px] text-[var(--wb-ink-2)]" data-testid="step6-edl-empty">
-                    <p className="text-[var(--wb-ink-2)]">暂无后期事项</p>
+                  <div className="prod-empty-guide" data-testid="step6-edl-empty">
+                    <p className="prod-empty-title">{t("暂无后期事项")}</p>
+                    <p className="prod-empty-desc">
+                      {edlCategoryFilter !== "all"
+                        ? t("当前分类下没有待核对条目；你的项目原稿与视频文件不受影响。")
+                        : t("这里用于核对剪映后期要加的转场、字幕和包装；没有清单不会影响现有视频与导出。")}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {edlCategoryFilter !== "all" && (
+                        <button className="prod-empty-action-btn" onClick={() => setEdlCategoryFilter("all")} type="button">
+                          <span>{t("查看全部")}</span>
+                        </button>
+                      )}
+                      {!isReadOnly && (
+                        <button className="prod-empty-action-btn" data-testid="edl-empty-enable-roughcut" onClick={() => void handleToggleRoughCut(true)} type="button">
+                          <SlidersHorizontal aria-hidden size={13} />
+                          <span>{t("开启内置粗剪")}</span>
+                        </button>
+                      )}
+                      <button className="prod-ghost-btn" onClick={() => setActiveStage("export")} type="button">
+                        <IconExport size={13} />
+                        <span>{t("前往导出")}</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <ul className="step6-edl-list" data-testid="step6-edl-list">
@@ -3270,7 +3703,7 @@ export function SequencePage({
                             <div className="min-w-0 flex-1">
                               <div className="step6-edl-meta">
                                 <span className="wb-status-pill is-accent">{item.category}</span>
-                                <span className="text-[11px] text-[var(--wb-ink-2)]">
+                                <span className="text-[12px] text-[var(--wb-ink-2)]">
                                   {shotDisplay}{item.watchOrder > 0 ? ` · #${item.watchOrder}` : ""}
                                 </span>
                               </div>
@@ -3284,46 +3717,17 @@ export function SequencePage({
                 )}
               </div>
             </section>
-
-            <aside className="step6-edl-side" aria-label="成片导出与预检">
-              <div className="prod-pane-head">
-                <span className="text-[12px] font-semibold">导出</span>
-              </div>
-              <div className="step6-edl-side-body">
-                {recheckState === "ready" && recheck !== null && recheckShots.length > 0 && (
-                  <div className="prod-field-group" data-testid="delivery-recheck" data-count={String(recheckShots.length)}>
-                    <div className="prod-shot-card-top">
-                      <span className="text-[11.5px] text-[var(--wb-warn)]">
-                        {`${recheckShots.length} 镜待重看 · ${recheckFirstLabel}`}
-                      </span>
-                      {recheckFirst !== null && (
-                        <button className="prod-ghost-btn prod-ghost-btn--sm" onClick={() => navigate("review", { shot: recheckFirst.shotId })} data-testid="delivery-recheck-locate" type="button">
-                          <ExternalLink aria-hidden size={11} />
-                          <span>去重看</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {recheckState === "error" && (
-                  <div className="prod-field-group" role="status" data-testid="delivery-recheck-error">
-                    <p className="text-[11.5px]">重看清单读取失败（不影响导出）</p>
-                    <button className="prod-ghost-btn prod-ghost-btn--sm self-start" onClick={readRecheck} data-testid="delivery-recheck-retry" type="button">
-                      <RotateCcw aria-hidden size={11} />
-                      <span>重试</span>
-                    </button>
-                  </div>
-                )}
-                {renderExportSectionCard()}
-              </div>
-            </aside>
           </div>
         )
       ) : (
-        <div className="step6-roughcut-shell" data-testid="step6-rough-cut-timeline">
-          {/* 上部三区暗房工作台：左分场素材带 + 中 16:9 暗房播放器 + 右属性与导出栏 */}
+        <div
+          className={cn("step6-roughcut-shell", activeStage === "preview" && "is-stage-preview")}
+          data-stage={activeStage}
+          data-testid="step6-rough-cut-timeline"
+        >
+          {/* 上部三区暗房工作台（预演态隐藏左右栏与时间线，解放播放器高度） */}
           <div className="prod-upper">
-        {narrow && (binDrawerOpen || inspectorDrawerOpen) && (
+        {narrow && activeStage === "edit" && (binDrawerOpen || inspectorDrawerOpen) && (
           <button
             type="button"
             className="m3-drawer-backdrop is-open"
@@ -3336,7 +3740,7 @@ export function SequencePage({
           />
         )}
         {loadError === null && !loading && (
-          <aside ref={treeRef} className={cn("prod-bin", !narrow && binCollapsed && "is-collapsed-desktop", narrow && binDrawerOpen && "is-drawer-open")} data-testid="sequence-tree">
+          <aside ref={treeRef} className={cn("prod-bin", activeStage === "preview" && "is-stage-hidden", !narrow && binCollapsed && "is-collapsed-desktop", narrow && binDrawerOpen && "is-drawer-open")} data-testid="sequence-tree">
             <div className="prod-pane-head">
               <span className="text-[12px] font-semibold">分场镜头</span>
               <div className="flex items-center gap-1.5">
@@ -3404,11 +3808,21 @@ export function SequencePage({
                   自由视频
                 </p>
                 {freeDraftLoadError !== null ? (
-                  <p className="text-[11px] text-[var(--wb-danger)]" data-testid="draft-videos-error" role="alert">
+                  <p className="text-[12px] text-[var(--wb-danger)]" data-testid="draft-videos-error" role="alert">
                     读取失败：{freeDraftLoadError}
                   </p>
                 ) : freeDraftVideos.length === 0 ? (
-                  <p className="text-[11px] text-[var(--wb-ink-3)]">暂无自由视频</p>
+                  <div className="prod-sidebar-empty" data-testid="draft-videos-empty">
+                    <p>{t("暂无自由视频：可到素材库导入空镜，原项目镜头不受影响。")}</p>
+                    <button
+                      className="prod-empty-action-btn"
+                      onClick={() => navigate("library")}
+                      type="button"
+                    >
+                      <FolderOpen aria-hidden size={12} />
+                      <span>{t("前往素材库")}</span>
+                    </button>
+                  </div>
                 ) : (
                   <ul className="space-y-1">
                     {freeDraftVideos.map((item, idx) => (
@@ -3482,7 +3896,18 @@ export function SequencePage({
                   </div>
                 </div>
                 {audioAssets.length === 0 ? (
-                  <p className="text-[11px] text-[var(--wb-ink-3)]">{t("暂无音频素材")}</p>
+                  <div className="prod-sidebar-empty" data-testid="audio-library-empty">
+                    <p>{t("暂无音频素材：导入后可点选上轨，原音频文件保留不动。")}</p>
+                    <button
+                      className="prod-empty-action-btn"
+                      disabled={!canEdit || audioImportBusy}
+                      onClick={() => void handleImportAudio({ kind: "bgm" })}
+                      type="button"
+                    >
+                      <Plus aria-hidden size={12} />
+                      <span>{t("导入音频")}</span>
+                    </button>
+                  </div>
                 ) : (
                   <ul className="space-y-1">
                     {audioAssets.map((asset, idx) => (
@@ -3514,18 +3939,9 @@ export function SequencePage({
           </aside>
         )}
 
-        <input
-          accept=".mp3,.wav,.m4a,.aac,.ogg,.flac"
-          className="hidden"
-          data-testid="audio-file-input-fallback"
-          onChange={(e) => void handleFallbackAudioFileChange(e)}
-          ref={audioFileInputRef}
-          type="file"
-        />
-
         {/* 中央暗房实时播放器舞台 */}
         <section
-          className="prod-stage"
+          className={cn("prod-stage", activeStage === "preview" && "prod-stage--hero")}
           onDragOver={(e) => {
             if (e.dataTransfer?.types.includes("application/x-avw-draft-video")) e.preventDefault();
           }}
@@ -3545,7 +3961,9 @@ export function SequencePage({
                 aspectRatio={aspectRatio}
                 audioLaneState={audioLaneState}
                 audioTracks={mixerAudioTracks}
+                emptyActionLabel={availableShots.length > 0 && canEdit ? t("填入全部镜头") : undefined}
                 fps={fps}
+                isPreviewStage={activeStage === "preview"}
                 {...(canEdit
                   ? {
                       onActiveFitOverrideChange: (usageId: string, fitMode: SequenceFitMode) => {
@@ -3553,15 +3971,18 @@ export function SequencePage({
                       },
                     }
                   : {})}
+                onEmptyAction={availableShots.length > 0 && canEdit ? populateAllShots : undefined}
+                onLocateShot={(shotId) => navigate("storyboard", { shot: shotId })}
                 onPlayheadChange={setPlayheadSeconds}
                 playheadSeconds={playheadSeconds}
                 projectRoot={summary.projectRoot}
                 segments={liveSegmentsForPlayer}
                 subtitles={liveResolvedSubtitles.active}
               />
-              {stashRestored && <p className="text-[11.5px] text-[var(--wb-warn)] mt-1" data-testid="sequence-stash-restored">已恢复未保存草稿</p>}
+              {activeStage === "preview" && renderPreviewClipStrip()}
+              {stashRestored && <p className="text-[12px] text-[var(--wb-warn)] mt-1" data-testid="sequence-stash-restored">已恢复未保存草稿</p>}
               {draftInvalid && (
-                <p className="text-[11.5px] text-[var(--wb-danger)] mt-1" data-testid="sequence-invalid-trim">
+                <p className="text-[12px] text-[var(--wb-danger)] mt-1" data-testid="sequence-invalid-trim">
                   片段入出点无效（时长需 ≥ 0.2 秒）
                 </p>
               )}
@@ -3569,15 +3990,15 @@ export function SequencePage({
           )}
         </section>
 
-        {/* 右侧属性检查器 + 导出预检与回执 */}
+        {/* 右侧宽检查器（仅聚焦当前选中片段/字幕/音频属性；导出已独立至「导出」段） */}
         {loadError === null && !loading && (
-          <aside className={cn("prod-inspector", !narrow && inspectorCollapsed && "is-collapsed-desktop", narrow && inspectorDrawerOpen && "is-drawer-open")} ref={inspectorRef as unknown as React.RefObject<HTMLElement>}>
+          <aside className={cn("prod-inspector", activeStage === "preview" && "is-stage-hidden", !narrow && inspectorCollapsed && "is-collapsed-desktop", narrow && inspectorDrawerOpen && "is-drawer-open")} ref={inspectorRef as unknown as React.RefObject<HTMLElement>}>
             <div className="prod-pane-head">
-              <span className="text-[12px] font-semibold">片段属性与导出</span>
+              <span className="text-[12px] font-semibold">{t("片段属性")}</span>
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-mono text-[var(--wb-ink-2)]">{formatTimecode(totalDurationSeconds, fps)}</span>
+                <span className="text-[12px] font-mono text-[var(--wb-ink-2)]">{formatTimecode(totalDurationSeconds, fps)}</span>
                 {narrow && (
-                  <button type="button" className="prod-icon-btn prod-icon-btn--sm" aria-label="收起右侧属性导出栏" onClick={() => setInspectorDrawerOpen(false)}>
+                  <button type="button" className="prod-icon-btn prod-icon-btn--sm" aria-label="收起右侧属性栏" onClick={() => setInspectorDrawerOpen(false)}>
                     <X aria-hidden size={13} />
                   </button>
                 )}
@@ -3862,72 +4283,47 @@ export function SequencePage({
                   </label>
                 </div>
               ) : (
-                <p className="text-[11.5px] text-[var(--wb-ink-3)]">未选中片段</p>
-              )}
-
-              {/* 待重看提醒 */}
-              {recheckState === "ready" && recheck !== null && recheckShots.length > 0 && (
-                <div className="prod-field-group" data-testid="delivery-recheck" data-count={String(recheckShots.length)}>
-                  <div className="prod-shot-card-top">
-                    <span className="text-[11.5px] text-[var(--wb-warn)]">
-                      {`${recheckShots.length} 镜待重看 · ${recheckFirstLabel}`}
-                    </span>
-                    {recheckFirst !== null && (
-                      <button className="prod-ghost-btn prod-ghost-btn--sm" onClick={() => navigate("review", { shot: recheckFirst.shotId })} data-testid="delivery-recheck-locate" type="button">
-                        <ExternalLink aria-hidden size={11} />
-                        <span>去重看</span>
+                <div className="prod-empty-guide" data-testid="inspector-empty-guide">
+                  <p className="prod-empty-title">{t("未选中片段")}</p>
+                  <p className="prod-empty-desc">{t("在下方时间线点选任意视频、字幕或音频片段即可调整细节；未选中时不会改动任何数据。")}</p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {snapshot.usages.length === 0 && availableShots.length > 0 && canEdit ? (
+                      <button className="prod-empty-action-btn" data-testid="inspector-populate-all" onClick={populateAllShots} type="button">
+                        <Plus aria-hidden size={13} />
+                        <span>{t("填入全部镜头")}</span>
+                      </button>
+                    ) : (
+                      <button className="prod-empty-action-btn" onClick={() => setActiveStage("export")} type="button">
+                        <IconExport size={13} />
+                        <span>{t("前往导出")}</span>
                       </button>
                     )}
                   </div>
                 </div>
               )}
-              {recheckState === "error" && (
-                <div className="prod-field-group" role="status" data-testid="delivery-recheck-error">
-                  <p className="text-[11.5px]">重看清单读取失败（不影响导出）</p>
-                  <button className="prod-ghost-btn prod-ghost-btn--sm self-start" onClick={readRecheck} data-testid="delivery-recheck-retry" type="button">
-                    <RotateCcw aria-hidden size={11} />
-                    <span>重试</span>
-                  </button>
-                </div>
-              )}
-
-              {/* 顺序表保存状态与技术指纹 */}
-              <section aria-label="顺序表保存状态" className="prod-field-group">
-                {dirty && <p className="text-[11.5px] text-[var(--wb-warn)]" data-testid="sequence-dirty">有未保存改动</p>}
-                <p className="text-[11.5px] text-[var(--wb-ink-2)]" data-testid="sequence-confirmed-state">
-                  {confirmedReady ? "已保存，可导出" : dirty ? "未保存，保存后可导出" : "暂无已保存顺序"}
-                </p>
-                {savedNotice !== null && (
-                  <p className="text-[11.5px] text-[var(--wb-ok)]" data-testid="sequence-saved-notice">
-                    {`已保存 · ${savedNotice.count} 段 · ${formatTimestamp(savedNotice.updatedAt, effectiveLocale)}`}
-                  </p>
-                )}
-                <details className="border-t border-dashed border-[var(--wb-hairline)] pt-1" data-testid="sequence-tech-details">
-                  <summary className="text-[11px] text-[var(--wb-ink-3)] cursor-pointer">技术明细</summary>
-                  <p className="text-[11px] font-mono text-[var(--wb-ink-3)] break-all mt-1" data-testid="sequence-confirmed-version">
-                    顺序版本：{view?.sequenceFingerprint ?? "未保存"}
-                  </p>
-                </details>
-              </section>
-
-              {/* 导出预检与非阻塞导出（默认勾选跨平台交付包 + 直出 MP4） */}
-              {renderExportSectionCard()}
+              {saveError !== null && <ErrorAlert error={saveError} testId="sequence-save-error" />}
             </div>
           </aside>
         )}
       </div>
 
-      {/* 底部全宽横向双轨时间线（时间标尺 + 字幕轨 + 视频轨） */}
+      {/* 底部全宽横向多轨时间线（时间标尺 + 字幕轨 + 视频轨 + 三轨音频；预演态隐藏） */}
       {loadError === null && !loading && (
-      <section className="prod-timeline-dock" data-testid="sequence-editor" ref={mainRef}>
+      <section className={cn("prod-timeline-dock", activeStage === "preview" && "is-stage-hidden")} data-testid="sequence-editor" ref={mainRef}>
         <div className="prod-tl-toolbar">
           <div className="flex items-center gap-2 min-w-0">
             <IconSequence size={14} className="text-[var(--wb-accent)] shrink-0" />
             <span className="text-[12px] font-semibold">时间线片段（{snapshot.usages.length} 段）</span>
-            {view?.fileExists && (
-              <span className="text-[11px] text-[var(--wb-ink-3)] hidden xl:inline">
-                已保存 · {formatTimestamp(view.updatedAt ?? "", effectiveLocale)}
-              </span>
+            {snapshot.usages.length === 0 && availableShots.length > 0 && canEdit && (
+              <button
+                className="prod-empty-action-btn prod-empty-action-btn--compact"
+                data-testid="sequence-populate-all-shots"
+                onClick={populateAllShots}
+                type="button"
+              >
+                <Plus aria-hidden size={12} />
+                <span>{t("填入全部镜头")}</span>
+              </button>
             )}
             <div className={cn("prod-add-narrow items-center gap-1", narrow && "is-narrow")} data-testid="sequence-add-narrow">
               <label className="sr-only" htmlFor="sequence-add-narrow-select">添加镜头</label>
@@ -4006,12 +4402,12 @@ export function SequencePage({
               <Eraser aria-hidden size={14} />
             </button>
             <button
-              aria-label={t("从磁盘刷新顺序表")}
+              aria-label={t("从磁盘重新读取时间线")}
               className="prod-icon-btn"
               data-testid="sequence-reload"
               disabled={saveState !== "idle"}
               onClick={handleReloadSequence}
-              title={t("从磁盘刷新顺序表")}
+              title={t("从磁盘重新读取时间线")}
               type="button"
             >
               <RotateCcw aria-hidden size={14} />
@@ -4147,7 +4543,7 @@ export function SequencePage({
                 />
                 {packedActiveSubtitles.items.length === 0 ? (
                   <span className="prod-sub-lane-empty" data-testid="subtitle-lane-empty">
-                    {t("暂无字幕")}
+                    {t("暂无字幕：有片段后点上方「加字幕」添加（不改动剧本原文）")}
                   </span>
                 ) : (
                   <ul className="prod-tl-sub-list" data-testid="active-subtitles-list">
@@ -4299,7 +4695,7 @@ export function SequencePage({
                 />
                 {snapshot.usages.length === 0 ? (
                   <p className="prod-video-lane-empty" data-testid="sequence-empty">
-                    暂无片段
+                    {t("暂无片段：点左侧镜头加入，或点上方「填入全部镜头」（原素材安全无损）")}
                   </p>
                 ) : (
                   <ul className="prod-video-clips-list" data-testid="sequence-rows">
