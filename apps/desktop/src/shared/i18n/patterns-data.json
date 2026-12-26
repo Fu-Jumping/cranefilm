@@ -3746,6 +3746,66 @@
     "{0, plural, one {# recurso importado} other {# recursos importados}} en «{1}»"
   ],
   [
+    "^已导入 (.+?) 个素材至选片与任务，重复 (.+?) 个，去重跳过 (.+?) 个$",
+    [
+      0,
+      1,
+      2
+    ],
+    "已匯入 {0} 個素材至選片與任務，重複 {1} 個，去重跳過 {2} 個",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks, {1} duplicate, {2} skipped as duplicate",
+    "選片とタスクへ素材を{0}件読み込みました（重複{1}件、重複スキップ{2}件）",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches, {1} doublon(s), {2} ignoré(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas, {1} duplicado(s), {2} omitido(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至选片与任务，重复 (.+?) 个$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至選片與任務，重複 {1} 個",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks, {1} duplicate",
+    "選片とタスクへ素材を{0}件読み込みました（重複{1}件）",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches, {1} doublon(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas, {1} duplicado(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至选片与任务，去重跳过 (.+?) 个$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至選片與任務，去重跳過 {1} 個",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks, {1} skipped as duplicate",
+    "選片とタスクへ素材を{0}件読み込みました（重複スキップ{1}件）",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches, {1} doublon(s) ignoré(s)",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas, {1} duplicado(s) omitido(s)"
+  ],
+  [
+    "^已导入 (.+?) 个素材至选片与任务(.+)$",
+    [
+      0,
+      1
+    ],
+    "已匯入 {0} 個素材至選片與任務{1}",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks {1}",
+    "選片とタスクへ素材を{0}件読み込みました{1}",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches {1}",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas {1}"
+  ],
+  [
+    "^已导入 (.+?) 个素材至选片与任务$",
+    [
+      0
+    ],
+    "已匯入 {0} 個素材至選片與任務",
+    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks",
+    "選片とタスクへ素材を{0}件読み込みました",
+    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches",
+    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas"
+  ],
+  [
     "^已导入 (.+?) 个素材(.+)$",
     [
       0,
@@ -9804,66 +9864,6 @@
     "オープンソースライセンスを表示（{0}）",
     "Voir les licences open source ({0})",
     "Ver licencias de código abierto ({0})"
-  ],
-  [
-    "^已导入 (.+?) 个素材至选片与任务，重复 (.+?) 个，去重跳过 (.+?) 个$",
-    [
-      0,
-      1,
-      2
-    ],
-    "已匯入 {0} 個素材至選片與任務，重複 {1} 個，去重跳過 {2} 個",
-    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks, {1} duplicate, {2} skipped as duplicate",
-    "選片とタスクへ素材を{0}件読み込みました（重複{1}件、重複スキップ{2}件）",
-    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches, {1} doublon(s), {2} ignoré(s)",
-    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas, {1} duplicado(s), {2} omitido(s)"
-  ],
-  [
-    "^已导入 (.+?) 个素材至选片与任务，重复 (.+?) 个$",
-    [
-      0,
-      1
-    ],
-    "已匯入 {0} 個素材至選片與任務，重複 {1} 個",
-    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks, {1} duplicate",
-    "選片とタスクへ素材を{0}件読み込みました（重複{1}件）",
-    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches, {1} doublon(s)",
-    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas, {1} duplicado(s)"
-  ],
-  [
-    "^已导入 (.+?) 个素材至选片与任务，去重跳过 (.+?) 个$",
-    [
-      0,
-      1
-    ],
-    "已匯入 {0} 個素材至選片與任務，去重跳過 {1} 個",
-    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks, {1} skipped as duplicate",
-    "選片とタスクへ素材を{0}件読み込みました（重複スキップ{1}件）",
-    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches, {1} doublon(s) ignoré(s)",
-    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas, {1} duplicado(s) omitido(s)"
-  ],
-  [
-    "^已导入 (.+?) 个素材至选片与任务(.+)$",
-    [
-      0,
-      1
-    ],
-    "已匯入 {0} 個素材至選片與任務{1}",
-    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks {1}",
-    "選片とタスクへ素材を{0}件読み込みました{1}",
-    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches {1}",
-    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas {1}"
-  ],
-  [
-    "^已导入 (.+?) 个素材至选片与任务$",
-    [
-      0
-    ],
-    "已匯入 {0} 個素材至選片與任務",
-    "Imported {0, plural, one {# asset} other {# assets}} to Picks & Tasks",
-    "選片とタスクへ素材を{0}件読み込みました",
-    "{0, plural, one {# média importé} other {# médias importés}} dans Sélection & Tâches",
-    "{0, plural, one {# recurso importado} other {# recursos importados}} en Selección y Tareas"
   ],
   [
     "^(.+) 试做视频（不绑镜头）$",
