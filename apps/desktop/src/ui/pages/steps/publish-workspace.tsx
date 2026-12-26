@@ -11,7 +11,6 @@ import {
   Crop,
   Heart,
   Image as ImageIcon,
-  Lock,
   MessageCircle,
   PanelLeft,
   PanelRight,
@@ -53,6 +52,7 @@ import {
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
 import { ExternalHandoffButton } from "../../components/workspace/external-handoff-button.js";
+import { ReadonlyBanner } from "../../components/workspace/readonly-banner.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
@@ -338,6 +338,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
   const [activePlatform, setActivePlatform] = useState<PublishPlatformId>("douyin");
   const [viewMode, setViewMode] = useState<"platform" | "material">("platform");
   const [previewMode, setPreviewMode] = useState<"primary" | "candidate">("primary");
+  const [previewOrientation, setPreviewOrientation] = useState<"auto" | "landscape" | "portrait">("auto");
   const narrow = useNarrowViewport(920);
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [previewCollapsed, setPreviewCollapsed] = useState(false);
@@ -1382,10 +1383,29 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
       ? cleanCandidateText(effectiveCopy.titleCandidates[0]!)
       : effectiveCopy.title;
   const isLandscapePlatform = activePlatform === "bilibili" || activePlatform === "youtube";
+  const hasSelectedCover = Boolean(coverPreviewPath);
+  const coverIsLandscape = (() => {
+    if (savedActiveCropRect.exportedWidth && savedActiveCropRect.exportedHeight) {
+      return savedActiveCropRect.exportedWidth >= savedActiveCropRect.exportedHeight;
+    }
+    if (bundle.cover.masterWidth && bundle.cover.masterHeight && !savedActiveCropRect.exportedRelPath) {
+      return bundle.cover.masterWidth >= bundle.cover.masterHeight;
+    }
+    return savedActiveRatio === "16:9" || savedActiveRatio === "4:3";
+  })();
+  const isLandscapePreview =
+    previewOrientation === "landscape"
+      ? true
+      : previewOrientation === "portrait"
+        ? false
+        : hasSelectedCover || savedActiveRatio === "16:9" || savedActiveRatio === "4:3"
+          ? coverIsLandscape
+          : isLandscapePlatform;
   const doneTitle = effectiveCopy.title.trim().length > 0;
   const doneBody = effectiveCopy.body.trim().length > 0;
   const doneTags = effectiveCopy.tags.length > 0 || effectiveCopy.mainTopic.trim().length > 0;
   const doneCover = Boolean(coverPreviewPath) || bundle.cover.coverTitles.main.trim().length > 0;
+  const hasMergedConflict = externalSync.notice?.mode === "unsaved-conflict" && stashedConflict !== null;
 
   return (
     <div className="pg-pub" data-testid="publish-workspace">
@@ -1458,11 +1478,11 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
             重做
           </Button>
           <ExternalHandoffButton target="step7" testId="publish-handoff-btn" />
-          <Button data-testid="publish-copy-bundle" onClick={() => void handleCopyText(formatPlatformCopyBundle(effectiveCopy), `${activeMeta.label}全部文案`)} size="sm" variant="outline">
+          <Button data-testid="publish-copy-bundle" onClick={() => void handleCopyText(formatPlatformCopyBundle(effectiveCopy), `${activeMeta.label}整套文案`)} size="sm" variant="default">
             <Copy aria-hidden size={13} />
-            复制全部
+            复制整套文案
           </Button>
-          <Button data-testid="publish-save-now" disabled={isReadOnly || saveStatus === "saving" || cropBusy} onClick={() => void persistBundle(bundle)} size="sm" variant="default">
+          <Button data-testid="publish-save-now" disabled={isReadOnly || saveStatus === "saving" || cropBusy} onClick={() => void persistBundle(bundle)} size="sm" variant="secondary">
             <Check aria-hidden size={13} />
             保存
           </Button>
@@ -1490,12 +1510,14 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
         </div>
       </header>
 
-      <ExternalFilesChangedBanner
-        notice={externalSync.notice}
-        onKeepLocal={externalSync.dismissNotice}
-        onRefresh={externalSync.applyRefresh}
-        onDiscardAndReload={externalSync.discardAndReload}
-      />
+      {!hasMergedConflict && (
+        <ExternalFilesChangedBanner
+          notice={externalSync.notice}
+          onKeepLocal={externalSync.dismissNotice}
+          onRefresh={externalSync.applyRefresh}
+          onDiscardAndReload={externalSync.discardAndReload}
+        />
+      )}
 
       {stashNotice && (
         <div
@@ -1523,13 +1545,28 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
           data-testid="publish-stash-conflict-banner"
           role="status"
         >
-          <span>磁盘文件已更新，检测到旧未保存草稿</span>
-          <div className="flex items-center gap-2">
+          <span>
+            {hasMergedConflict
+              ? "磁盘文件已在外部更新，同时检测到旧未保存草稿，请选择要保留的版本"
+              : "磁盘文件已更新，检测到旧未保存草稿"}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasMergedConflict && (
+              <Button
+                data-testid="publish-conflict-reload-disk"
+                onClick={() => void externalSync.discardAndReload()}
+                size="sm"
+                variant="outline"
+              >
+                重新读取磁盘
+              </Button>
+            )}
             <Button
               data-testid="publish-stash-keep-disk"
               onClick={() => {
                 clearHotExitStash(stashKey);
                 setStashedConflict(null);
+                if (hasMergedConflict) externalSync.dismissNotice();
               }}
               size="sm"
               variant="outline"
@@ -1543,6 +1580,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                 setStashedConflict(null);
                 setStashNotice("已恢复未保存草稿");
                 setSaveStatus("dirty");
+                if (hasMergedConflict) externalSync.dismissNotice();
               }}
               size="sm"
               variant="default"
@@ -1554,6 +1592,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
               onClick={() => {
                 clearHotExitStash(stashKey);
                 setStashedConflict(null);
+                if (hasMergedConflict) externalSync.dismissNotice();
               }}
               size="sm"
               variant="outline"
@@ -1602,9 +1641,17 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
               const selected = activePlatform === id;
               const effectiveRailCopy = id === "kuaishou" && copy.sameAsDouyin ? bundle.platforms.douyin : copy;
               const m = evaluatePlatformMetrics(id, effectiveRailCopy);
-              const hasErr = m.notices.some((n) => n.level === "error");
-              const hasWarn = m.notices.some((n) => n.level === "warning");
-              const dotCls = hasErr ? "is-error" : hasWarn ? "is-warn" : effectiveRailCopy.title.trim() && effectiveRailCopy.body.trim() ? "is-ready" : "";
+              const hasErr = copy.enabled && m.notices.some((n) => n.level === "error");
+              const hasWarn = copy.enabled && m.notices.some((n) => n.level === "warning");
+              const dotCls = !copy.enabled
+                ? ""
+                : hasErr
+                  ? "is-error"
+                  : hasWarn
+                    ? "is-warn"
+                    : effectiveRailCopy.title.trim() && effectiveRailCopy.body.trim()
+                      ? "is-ready"
+                      : "";
               return (
                 <li
                   key={id}
@@ -1678,24 +1725,35 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
               <Upload aria-hidden size={13} />
               导入封面
             </Button>
-            <Button data-testid="publish-open-crop-modal" onClick={openCropModal} ref={cropBtnRef} size="sm" variant="default">
+            <Button
+              data-testid="publish-open-crop-modal"
+              disabled={!hasSelectedCover}
+              aria-disabled={!hasSelectedCover}
+              title={hasSelectedCover ? "裁切当前封面" : "请先选择一张封面图"}
+              onClick={openCropModal}
+              ref={cropBtnRef}
+              size="sm"
+              variant={hasSelectedCover ? "default" : "outline"}
+            >
               <Crop aria-hidden size={13} />
               裁切封面
             </Button>
+            {!hasSelectedCover && (
+              <p className="pub-cover-hint" data-testid="publish-cover-empty-hint">
+                请先选择一张封面图
+              </p>
+            )}
           </div>
         </aside>
 
         {/* 中栏发布文案编辑区（严禁任何「搜索关键词」输入框） */}
         <main className="pub-editor">
           {isReadOnly && (
-            <div
-              className="flex items-center gap-2 rounded-md border border-[var(--diff-warn-border)] bg-[var(--diff-warn-bg)] px-3 py-1.5 text-[12px] text-[var(--diff-warn-ink)]"
-              data-testid="publish-readonly-banner"
-              role="status"
-            >
-              <Lock aria-hidden className="shrink-0" size={13} />
-              <span>只读模式：仅可查看与复制</span>
-            </div>
+            <ReadonlyBanner
+              canExport={true}
+              message="当前为只读模式，正式稿件不会被修改；仍可查看与复制发布文案。"
+              testId="publish-readonly-banner"
+            />
           )}
 
           {saveError && (
@@ -1824,9 +1882,15 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                           : `${metrics.titleChars} 字`}
                     </span>
                   </div>
-                  <Button data-testid="publish-copy-title" onClick={() => void handleCopyText(effectiveCopy.title, "主标题")} size="sm" variant="outline">
-                    <Copy aria-hidden size={12} />
-                    复制标题
+                  <Button
+                    aria-label="复制主标题"
+                    data-testid="publish-copy-title"
+                    onClick={() => void handleCopyText(effectiveCopy.title, "主标题")}
+                    size="icon"
+                    title="复制主标题"
+                    variant="ghost"
+                  >
+                    <Copy aria-hidden size={13} />
                   </Button>
                 </div>
                 <Input
@@ -1844,9 +1908,15 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                     {effectiveCopy.titleCandidates.map((cand, idx) => (
                       <div key={`${cand}-${idx}`} className="pub-tag-pill" data-testid={`publish-candidate-${idx}`}>
                         <UserText>{cleanCandidateText(cand)}</UserText>
-                        <Button data-testid={`publish-copy-candidate-${idx}`} onClick={() => void handleCopyText(cand, "备选标题")} size="sm" variant="outline">
-                          <Copy aria-hidden size={11} />
-                          复制
+                        <Button
+                          aria-label={`复制备选标题 ${idx + 1}`}
+                          data-testid={`publish-copy-candidate-${idx}`}
+                          onClick={() => void handleCopyText(cand, "备选标题")}
+                          size="icon"
+                          title="复制此备选标题"
+                          variant="ghost"
+                        >
+                          <Copy aria-hidden size={12} />
                         </Button>
                         {!kuaishouLocked && !isReadOnly && (
                           <Button
@@ -1892,8 +1962,15 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                           : `${metrics.bodyChars} 字`}
                     </span>
                   </div>
-                  <Button data-testid="publish-copy-body" onClick={() => void handleCopyText(effectiveCopy.body, "正文")} size="sm" variant="outline">
-                    复制正文
+                  <Button
+                    aria-label="复制正文"
+                    data-testid="publish-copy-body"
+                    onClick={() => void handleCopyText(effectiveCopy.body, "正文")}
+                    size="icon"
+                    title="复制正文"
+                    variant="ghost"
+                  >
+                    <Copy aria-hidden size={13} />
                   </Button>
                 </div>
                 <textarea
@@ -1942,12 +2019,14 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                       </span>
                     </div>
                     <Button
+                      aria-label="复制标签"
                       data-testid="publish-copy-tags"
                       onClick={() => void handleCopyText(effectiveCopy.tags.map((t) => `#${t.replace(/^#+/u, "")}`).join(" "), "标签")}
-                      size="sm"
-                      variant="outline"
+                      size="icon"
+                      title="复制标签"
+                      variant="ghost"
                     >
-                      复制标签
+                      <Copy aria-hidden size={13} />
                     </Button>
                   </div>
 
@@ -2056,10 +2135,29 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
             </div>
           </div>
 
+          <div className="pub-preview-controls">
+            <div aria-label="预览画幅切换" className="wb-seg-pill" data-testid="publish-preview-orientation" role="group">
+              <button aria-pressed={previewOrientation === "auto"} onClick={() => setPreviewOrientation("auto")} type="button">自动</button>
+              <button aria-pressed={previewOrientation === "landscape"} onClick={() => setPreviewOrientation("landscape")} type="button">横版</button>
+              <button aria-pressed={previewOrientation === "portrait"} onClick={() => setPreviewOrientation("portrait")} type="button">竖版</button>
+            </div>
+          </div>
+
           <div className="pub-preview-body">
-            <div className={`pub-phone-shell ${isLandscapePlatform ? "is-landscape" : ""}`}>
+            <div
+              className={`pub-phone-shell ${isLandscapePreview ? "is-landscape" : "is-portrait"}`}
+              data-orientation={isLandscapePreview ? "landscape" : "portrait"}
+              data-testid="publish-preview-frame"
+            >
               {coverPreviewPath && (
-                <img alt="封面预览底图" className="pub-phone-cover-bg" src={mediaFileUrl(coverPreviewPath, projectRoot, { cacheKey: coverCacheKey })} />
+                <img
+                  alt="封面预览底图"
+                  className={cn(
+                    "pub-phone-cover-bg",
+                    coverIsLandscape && !isLandscapePreview && "is-letterboxed",
+                  )}
+                  src={mediaFileUrl(coverPreviewPath, projectRoot, { cacheKey: coverCacheKey })}
+                />
               )}
               <div className="pub-phone-scrim">
                 <div className="flex items-center justify-end text-[11px] opacity-85">
@@ -2293,7 +2391,11 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <details className="pub-crop-advanced" data-testid="crop-advanced-details">
+                  <summary className="cursor-pointer select-none text-[12px] text-[var(--wb-ink-2)]">
+                    精确数值微调
+                  </summary>
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <label className="text-[11px]">
                     起点 X
                     <Input
@@ -2468,7 +2570,8 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                       value={cropDrafts.height}
                     />
                   </label>
-                </div>
+                  </div>
+                </details>
               </div>
             </div>
 

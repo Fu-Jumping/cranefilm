@@ -744,7 +744,7 @@ describe("R2-D · D4-01 IME 合成态与顶层模态栈键盘防护", () => {
     fireEvent.keyDown(defectInput, { key: "Enter", keyCode: 229 });
     expect(reviewCalls.length).toBe(0);
 
-    const inspectorEl = screen.getByLabelText("素材详情与账本");
+    const inspectorEl = screen.getByLabelText("素材详情与花销账本");
     expect(inspectorEl.className).toContain("is-drawer-open");
     fireEvent.keyDown(window, { key: "Escape", isComposing: true });
     expect(inspectorEl.className).toContain("is-drawer-open");
@@ -780,17 +780,9 @@ describe("R2-D · D4-01 IME 合成态与顶层模态栈键盘防护", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("gen-lightbox")).toBeNull());
 
-    // 3. 手动入库路径 Enter 防 IME 合成态误添加（合成态不清空输入框、正常回车才入列并清空）
-    await user.click(screen.getByTestId("gen-ingest-open"));
-    await user.click(await screen.findByRole("tab", { name: "按文件" }));
-    const pathInput = await screen.findByTestId("gen-ingest-file-path-input");
-    await user.type(pathInput, "E:/clip.png");
-    fireEvent.keyDown(pathInput, { key: "Enter", isComposing: true });
-    fireEvent.keyDown(pathInput, { key: "Enter", keyCode: 229 });
-    expect(pathInput).toHaveValue("E:/clip.png");
-    fireEvent.keyDown(pathInput, { key: "Enter" });
-    expect(pathInput).toHaveValue("");
-    expect(screen.getByText("已选 1 个")).toBeInTheDocument();
+    // 3. S2B：重复导入弹窗已迁出至素材库，选片与任务页仅保留单入口跳转按钮
+    expect(screen.queryByTestId("gen-ingest-open")).not.toBeInTheDocument();
+    expect(screen.getByTestId("gen-goto-library-import")).toBeInTheDocument();
   });
 
   it("ReviewPage: 窄屏抽屉与「更多」菜单的 Escape 受 IME 合成态与顶层模态保护", async () => {
@@ -931,7 +923,8 @@ describe("R2-D · D4-03 & D4-04 LibraryPage 切项目重置/异步防护与 R2-D
 
     // 切到「原图缺失」标签，打开重连栏输入路径并发起挂起中的异步重连
     await user.click(screen.getByRole("tab", { name: "原图缺失(1)" }));
-    await user.click(screen.getByRole("button", { name: "重连原图" }));
+    await user.click(screen.getByTestId("library-maintenance-menu-btn"));
+    await user.click(screen.getByTestId("library-relink-btn"));
     const relinkInput = screen.getByPlaceholderText("选择或输入目录路径");
     await user.type(relinkInput, "E:/old-folder-A");
     await user.click(screen.getByRole("button", { name: "匹配" }));
@@ -951,7 +944,8 @@ describe("R2-D · D4-03 & D4-04 LibraryPage 切项目重置/异步防护与 R2-D
     expect(listCalls.some((c) => c.proj === "B" && c.reqPath.includes("missing"))).toBe(false);
 
     // 打开项目 B 的重连栏，确认项目 A 的旧路径已清空
-    await user.click(screen.getByRole("button", { name: "重连原图" }));
+    await user.click(screen.getByTestId("library-maintenance-menu-btn"));
+    await user.click(screen.getByTestId("library-relink-btn"));
     expect(screen.getByPlaceholderText("选择或输入目录路径")).toHaveValue("");
 
     // 现在让项目 A 迟到的重连响应落地：不得覆盖项目 B 的 notice、不得关掉项目 B 的重连栏、不得触发额外刷新

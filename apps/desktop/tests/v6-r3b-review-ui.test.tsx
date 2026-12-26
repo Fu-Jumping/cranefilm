@@ -403,10 +403,10 @@ describe("Batch 3 Line 3B · ReviewPage & ExternalReviewCard 回归", () => {
 
     renderReviewWithRoutes(makeRoutes());
     await screen.findByTestId("external-review-title");
-    // 纯外部待审队列不渲染永久灰置的「全选」
+    // 纯外部待审队列不渲染永久灰置的「全选」，且单批外部修改仅保留底部唯一决定栏
     expect(screen.queryByTestId("review-select-all")).not.toBeInTheDocument();
-    // 顶部主按钮 tooltip 准确对应外部批次
-    expect(screen.getByTestId("review-adopt-primary")).toHaveAttribute("title", "保留本批未处理改动");
+    expect(screen.queryByTestId("review-adopt-primary")).not.toBeInTheDocument();
+    expect(screen.getByTestId("external-batch-keep")).toHaveAttribute("title", "保留本批全部未处理改动");
     // 切到已处理页签仍渲染禁用态「全选」
     await user.click(screen.getByTestId("review-queue-tab-handled"));
     expect(screen.getByTestId("review-select-all")).toBeDisabled();

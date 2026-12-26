@@ -594,9 +594,9 @@ describe("Track B 回归测试：竞态修复、D63 交互抛光与第 6 步交�
     expect(rail.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull();
     fireEvent.click(screen.getByTestId("review-queue-drawer-close"));
 
-    // 外部卡片忙态禁用顶栏全部保留按钮
+    // 外部卡片忙态禁用底部保留按钮（顶栏已不再重复渲染单条决定按钮）
     fireEvent.click(screen.getByTestId("external-batch-keep"));
-    await waitFor(() => expect(screen.getByTestId("review-adopt-primary")).toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId("external-batch-keep")).toBeDisabled());
     await act(async () => {
       keepDeferred.resolve(okBody({ acceptedRelPaths: [batch.files[0]!.relPath], resolvedBatchIds: ["batch-busy-1"] }));
       await Promise.resolve();

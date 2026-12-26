@@ -432,7 +432,7 @@ describe("SW-P1-08 · 集中审核只读保护模式与错误码映射", () => {
     render(<ReviewPage />);
     expect(await screen.findByTestId("review-readonly-banner")).toBeInTheDocument();
     expect(screen.getByTestId("review-select-all")).toBeDisabled();
-    expect(screen.getByTestId("review-adopt-primary")).toBeDisabled();
+    expect(screen.queryByTestId("review-adopt-primary")).not.toBeInTheDocument();
     expect(screen.getByTestId(`review-select-${PROPOSAL_1}`)).toBeDisabled();
     expect(screen.queryByTestId("review-apply")).not.toBeInTheDocument();
     expect(screen.queryByTestId("review-reject")).not.toBeInTheDocument();

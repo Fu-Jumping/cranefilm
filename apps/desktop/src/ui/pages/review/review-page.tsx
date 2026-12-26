@@ -1,8 +1,8 @@
-// V5-P1 集中审核中枢（1:1 复刻原型 pg-review 三栏）：
-// 1. 顶部 ws-toolbar：左「队列栏开关 / 全选 / 批量条」，右「自动 pill / 刷新 / 更多 / 检查栏 / 采用主按钮」；
-// 2. 左栏 queue-rail：anchor-tabs（待审 / 已处理）+ filter-chips（分类计数）+ queue-item（图标 + 标题 + 步骤与改动量）；
-// 3. 中区 review-stage：stage-head / stage-body（字段级业务语义差异）/ stage-foot（拒绝 · 批注 · 确认采用）；
-// 4. 右栏 peek-pane：原内容速览，被本条提案修改的字段用柔和琥珀金框 + 「● 本条拟改」徽章标亮。
+// V5-P1 改稿确认中枢（三栏）：
+// 1. 顶部 ws-toolbar：左「队列栏开关 / 全选 / 批量条（仅限内部提案，绝不混选外部批次）」，右「处理后自动下一条 / 刷新 / 更多 / 检查栏」；
+// 2. 左栏 queue-rail：anchor-tabs（待审 / 已处理）+ filter-chips + 可折叠待返修工单 + queue-item（带双态标）；
+// 3. 中区 review-stage：单张卡片顶置双态安全标识（尚未改原文 vs 已写入原文）+ 底部唯一决定动作栏；
+// 4. 右栏 peek-pane：原内容速览，被本条拟改/改动字段标亮。
 // 业务行为（队列读取、批量写入与拒绝、重算基线、撤回、批注重改、速览跳转与返回栈）全部保持原状。
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
@@ -30,6 +30,7 @@ import {
   PROJECT_FILES_CHANGED_EVENT,
 } from "../../components/workspace/external-files-changed-banner.js";
 import { applySelectedProposal, currentProposalSelection } from "../../components/workspace/proposal-confirmation.js";
+import { ReadonlyBanner } from "../../components/workspace/readonly-banner.js";
 import { ApiError, desktopClient } from "../../lib/api-client.js";
 import { recordCompletion } from "../../lib/completion-store.js";
 import type { ProjectFilesChangedEvent } from "../../lib/desktop.js";
@@ -143,7 +144,7 @@ function toErrorView(error: ApiError): { code: string; title: string; message: s
 
 function ReviewUnavailable() {
   return (
-    <section className="pg-review" aria-label="集中审核工作台" data-testid="review-unavailable">
+    <section className="pg-review" aria-label="改稿确认工作台" data-testid="review-unavailable">
       <div className="review-shell">
         <section className="review-stage">
           <div className="stage-empty">
@@ -1310,28 +1311,14 @@ export function ReviewPage() {
     externalPendingBatches.length > 0
   );
   const isExternalSelected = selectedEntry?.kind === "external";
-  const adoptLabel = batchMode ? `采用 (${checkedIds.size})` : isExternalSelected ? "全部保留" : "采用";
-  const adoptDisabled = isGlobalReadonly
-    ? true
-    : batchMode
-      ? batchBusy !== null
-      : queueTab !== "pending" || selectedEntry === null
-        ? true
-        : isExternalSelected
-          ? selectedEntry.batch.status === "resolved" || selectedEntry.batch.files.every((f) => f.resolution !== undefined) || Boolean(externalToolbarState?.busy)
-          : toolbarState === null || !toolbarState.canApply;
+  const hasMixedPendingTypes =
+    queueTab === "pending" && externalPendingBatches.length > 0 && visiblePendingIds.length > 0;
+  const adoptLabel = `应用所选提案 (${checkedIds.size})`;
+  const adoptDisabled = isGlobalReadonly ? true : !batchMode || batchBusy !== null;
 
   const adoptPrimary = () => {
-    if (adoptDisabled || isGlobalReadonly) return;
-    if (batchMode) {
-      void prepareBatchApply();
-      return;
-    }
-    if (isExternalSelected) {
-      setAdoptExternalSignal((n) => n + 1);
-      return;
-    }
-    setAdoptSignal((n) => n + 1);
+    if (adoptDisabled || isGlobalReadonly || !batchMode) return;
+    void prepareBatchApply();
   };
 
   const peekHeadIcon = (() => {
@@ -1372,7 +1359,7 @@ export function ReviewPage() {
   const peekVisible = isPeekDrawerMode ? peekDrawerOpen : !peekCollapsed;
 
   return (
-    <section className="pg-review" aria-label="集中审核工作台" data-testid="review-page">
+    <section className="pg-review" aria-label="改稿确认工作台" data-testid="review-page">
       <div className="ws-toolbar">
         <div className="ws-toolbar-left">
           <button
@@ -1421,8 +1408,19 @@ export function ReviewPage() {
           {batchMode && (
             <div className="batch-bar" data-testid="review-batch-bar">
               <span className="batch-count" data-testid="review-pending-count">
-                已选 {checkedIds.size}
+                已选 {checkedIds.size} 条内部提案
               </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={adoptDisabled}
+                onClick={adoptPrimary}
+                title="仅对勾选的「尚未改原文」内部提案写入正式稿，不混选外部修改批次"
+                data-testid="review-adopt-primary"
+              >
+                <Check size={13} />
+                <span data-testid="review-adopt-label">{adoptLabel}</span>
+              </button>
               <button
                 type="button"
                 className="btn btn-sm btn-danger-soft"
@@ -1449,7 +1447,7 @@ export function ReviewPage() {
             type="button"
             className="toggle-pill"
             aria-pressed={autoNext}
-            title="处理后自动下一条"
+            title="处理完当前条目后自动跳到下一条"
             onClick={() => {
               const next = !autoNext;
               setAutoNext(next);
@@ -1459,7 +1457,7 @@ export function ReviewPage() {
             data-testid="review-auto-next"
           >
             <span className="toggle-dot" aria-hidden="true" />
-            <span>自动</span>
+            <span>处理后自动下一条</span>
           </button>
           <button
             type="button"
@@ -1544,188 +1542,8 @@ export function ReviewPage() {
           >
             <PanelRight size={15} />
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={adoptDisabled}
-            onClick={adoptPrimary}
-            title={
-              batchMode
-                ? "采用已选提案"
-                : isExternalSelected
-                  ? "保留本批未处理改动"
-                  : `采用已选 ${toolbarState?.checkedCount ?? 0} 处`
-            }
-            data-testid="review-adopt-primary"
-          >
-            <Check size={14} />
-            <span data-testid="review-adopt-label">{adoptLabel}</span>
-          </button>
         </div>
       </div>
-
-      {annotationsAvailable && (
-        <section
-          className="ann-panel"
-          aria-label="待返修工单"
-          data-testid="review-annotations-panel"
-        >
-          {(() => {
-            const isExpanded =
-              annotationsExpanded ?? (annotationsOpenCount > 0 || showResolvedAnnotations || annotationsError !== null);
-            return (
-              <>
-                <div className="ann-panel-bar">
-                  <button
-                    type="button"
-                    className="ext-btn-outlined ann-panel-toggle"
-                    aria-expanded={isExpanded}
-                    onClick={() => setAnnotationsExpanded(!isExpanded)}
-                    data-testid="review-annotations-toggle"
-                  >
-                    {isExpanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-                    <span>待返修工单</span>
-                    <span
-                      className={cn("ann-count-badge", annotationsOpenCount > 0 && "ann-count-badge--active")}
-                      data-testid="review-annotations-open-count"
-                    >
-                      {annotationsOpenCount}
-                    </span>
-                  </button>
-                  <div className="ann-panel-controls">
-                    <button
-                      type="button"
-                      className="ext-btn-outlined"
-                      aria-pressed={showResolvedAnnotations}
-                      onClick={() => {
-                        const next = !showResolvedAnnotations;
-                        setShowResolvedAnnotations(next);
-                        if (next && !isExpanded) setAnnotationsExpanded(true);
-                        void loadAnnotations(next);
-                      }}
-                      data-testid="review-annotations-toggle-resolved"
-                    >
-                      <CheckCircle2 size={12} aria-hidden="true" />
-                      <span>
-                        {showResolvedAnnotations
-                          ? "隐藏已解决"
-                          : annotationsResolvedCount > 0
-                            ? `显示已解决 (${annotationsResolvedCount})`
-                            : "显示已解决"}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {isExpanded && (
-                  <div className="ann-panel-body" data-testid="review-annotations-body">
-                    {annotationsError && (
-                      <div className="ann-notice ann-notice--error" data-testid="review-annotations-error" role="alert">
-                        <span>{sanitizeForCreatorView(annotationsError)}</span>
-                      </div>
-                    )}
-                    {annotationActionError && (
-                      <div className="ann-notice ann-notice--error" data-testid="review-annotations-action-error" role="alert">
-                        <span>{sanitizeForCreatorView(annotationActionError)}</span>
-                      </div>
-                    )}
-                    {annotationsHasLegacyNotes && (
-                      <div className="ann-notice ann-notice--legacy" data-testid="review-annotations-legacy-hint">
-                        <span>历史手写批注已保留在「待返修批注.md」文末。</span>
-                      </div>
-                    )}
-                    {annotations.length === 0 ? (
-                      <div className="ann-empty" data-testid="review-annotations-empty">
-                        {showResolvedAnnotations ? "暂无返修工单" : "暂无未解决工单"}
-                      </div>
-                    ) : (
-                      <ul className="ann-list" data-testid="review-annotations-list">
-                        {annotations.map((item) => {
-                          const targetLabel = friendlyObjectLabelFromRelPath(item.relPath);
-                          const fieldLabel = item.fieldLabel ? sanitizeForCreatorView(item.fieldLabel) : "";
-                          const busy = annotationBusyId === item.id;
-                          return (
-                            <li
-                              key={item.id}
-                              className={cn("ann-item", item.status === "resolved" && "ann-item--resolved")}
-                              data-testid={`review-annotation-item-${item.id}`}
-                            >
-                              <div className="ann-item-main">
-                                <span className="ann-id-badge" data-testid={`review-annotation-id-${item.id}`}>
-                                  {item.id}
-                                </span>
-                                <span
-                                  className={cn(
-                                    "ann-status-pill",
-                                    item.status === "open" ? "ann-status-pill--open" : "ann-status-pill--resolved",
-                                  )}
-                                  data-testid={`review-annotation-status-${item.id}`}
-                                >
-                                  {item.status === "open" ? "未解决" : "已解决"}
-                                </span>
-                                <UserText as="span" className="ann-target">
-                                  {fieldLabel ? `${targetLabel} · ${fieldLabel}` : targetLabel}
-                                </UserText>
-                                <UserText as="span" className="ann-instruction">{sanitizeForCreatorView(item.instruction)}</UserText>
-                              </div>
-                              <div className="ann-item-actions">
-                                <button
-                                  type="button"
-                                  className="ext-btn-outlined"
-                                  onClick={() => {
-                                    const startedRoot = getOpenSummary()?.projectRoot;
-                                    void copyTextSafely(item.clipboardText).then((ok) => {
-                                      if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
-                                      if (ok) {
-                                        setCopiedAnnotationId(item.id);
-                                        setAnnotationActionError(null);
-                                      } else {
-                                        setCopiedAnnotationId(null);
-                                        setAnnotationActionError("复制失败，请手动选中复制");
-                                      }
-                                    });
-                                  }}
-                                  data-testid={`review-annotation-copy-${item.id}`}
-                                >
-                                  <ClipboardCopy size={12} aria-hidden="true" />
-                                  <span>{copiedAnnotationId === item.id ? "已复制" : "复制返修指令"}</span>
-                                </button>
-                                {item.status === "open" ? (
-                                  <button
-                                    type="button"
-                                    className="ext-btn-outlined ext-btn-outlined--keep"
-                                    disabled={isGlobalReadonly || annotationBusyId !== null}
-                                    onClick={() => void handleToggleAnnotationStatus(item)}
-                                    data-testid={`review-annotation-resolve-${item.id}`}
-                                  >
-                                    <Check size={12} aria-hidden="true" />
-                                    <span>{busy ? "处理中…" : "标为已解决"}</span>
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="ext-btn-outlined"
-                                    disabled={isGlobalReadonly || annotationBusyId !== null}
-                                    onClick={() => void handleToggleAnnotationStatus(item)}
-                                    data-testid={`review-annotation-reopen-${item.id}`}
-                                  >
-                                    <RotateCcw size={12} aria-hidden="true" />
-                                    <span>{busy ? "处理中…" : "重新打开"}</span>
-                                  </button>
-                                )}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                  </div>
-                )}
-              </>
-            );
-          })()}
-        </section>
-      )}
 
       <div className="review-shell">
         <div
@@ -1822,7 +1640,173 @@ export function ReviewPage() {
                 );
               })}
             </div>
+            {hasMixedPendingTypes && (
+              <p className="queue-group-note" data-testid="review-mixed-group-note">
+                批量勾选仅适用于「尚未改原文」的内部提案，外部改稿需逐批核对。
+              </p>
+            )}
           </div>
+
+          {annotationsAvailable && (
+            <section
+              className="ann-panel ann-panel--rail"
+              aria-label="待返修工单"
+              data-testid="review-annotations-panel"
+            >
+              {(() => {
+                const isExpanded =
+                  annotationsExpanded ?? (annotationsOpenCount > 0 || showResolvedAnnotations || annotationsError !== null);
+                return (
+                  <>
+                    <div className="ann-panel-bar">
+                      <button
+                        type="button"
+                        className="ext-btn-outlined ann-panel-toggle"
+                        aria-expanded={isExpanded}
+                        onClick={() => setAnnotationsExpanded(!isExpanded)}
+                        data-testid="review-annotations-toggle"
+                      >
+                        {isExpanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
+                        <span>待返修工单</span>
+                        <span
+                          className={cn("ann-count-badge", annotationsOpenCount > 0 && "ann-count-badge--active")}
+                          data-testid="review-annotations-open-count"
+                        >
+                          {annotationsOpenCount}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ext-btn-outlined"
+                        aria-pressed={showResolvedAnnotations}
+                        onClick={() => {
+                          const next = !showResolvedAnnotations;
+                          setShowResolvedAnnotations(next);
+                          if (next && !isExpanded) setAnnotationsExpanded(true);
+                          void loadAnnotations(next);
+                        }}
+                        data-testid="review-annotations-toggle-resolved"
+                      >
+                        <CheckCircle2 size={12} aria-hidden="true" />
+                        <span>
+                          {showResolvedAnnotations
+                            ? "隐藏已解决"
+                            : annotationsResolvedCount > 0
+                              ? `显示已解决 (${annotationsResolvedCount})`
+                              : "显示已解决"}
+                        </span>
+                      </button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="ann-panel-body" data-testid="review-annotations-body">
+                        {annotationsError && (
+                          <div className="ann-notice ann-notice--error" data-testid="review-annotations-error" role="alert">
+                            <span>{sanitizeForCreatorView(annotationsError)}</span>
+                          </div>
+                        )}
+                        {annotationActionError && (
+                          <div className="ann-notice ann-notice--error" data-testid="review-annotations-action-error" role="alert">
+                            <span>{sanitizeForCreatorView(annotationActionError)}</span>
+                          </div>
+                        )}
+                        {annotationsHasLegacyNotes && (
+                          <div className="ann-notice ann-notice--legacy" data-testid="review-annotations-legacy-hint">
+                            <span>历史手写批注已保留在「待返修批注.md」文末。</span>
+                          </div>
+                        )}
+                        {annotations.length === 0 ? (
+                          <div className="ann-empty" data-testid="review-annotations-empty">
+                            {showResolvedAnnotations ? "暂无返修工单" : "暂无未解决工单"}
+                          </div>
+                        ) : (
+                          <ul className="ann-list" data-testid="review-annotations-list">
+                            {annotations.map((item) => {
+                              const targetLabel = friendlyObjectLabelFromRelPath(item.relPath);
+                              const fieldLabel = item.fieldLabel ? sanitizeForCreatorView(item.fieldLabel) : "";
+                              const busy = annotationBusyId === item.id;
+                              return (
+                                <li
+                                  key={item.id}
+                                  className={cn("ann-item", item.status === "resolved" && "ann-item--resolved")}
+                                  data-testid={`review-annotation-item-${item.id}`}
+                                >
+                                  <div className="ann-item-main">
+                                    <span className="ann-id-badge" data-testid={`review-annotation-id-${item.id}`}>
+                                      {item.id}
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        "ann-status-pill",
+                                        item.status === "open" ? "ann-status-pill--open" : "ann-status-pill--resolved",
+                                      )}
+                                      data-testid={`review-annotation-status-${item.id}`}
+                                    >
+                                      {item.status === "open" ? "未解决" : "已解决"}
+                                    </span>
+                                    <UserText as="span" className="ann-target">
+                                      {fieldLabel ? `${targetLabel} · ${fieldLabel}` : targetLabel}
+                                    </UserText>
+                                    <UserText as="span" className="ann-instruction">{sanitizeForCreatorView(item.instruction)}</UserText>
+                                  </div>
+                                  <div className="ann-item-actions">
+                                    <button
+                                      type="button"
+                                      className="ext-btn-outlined"
+                                      onClick={() => {
+                                        const startedRoot = getOpenSummary()?.projectRoot;
+                                        void copyTextSafely(item.clipboardText).then((ok) => {
+                                          if (!mountedRef.current || getOpenSummary()?.projectRoot !== startedRoot) return;
+                                          if (ok) {
+                                            setCopiedAnnotationId(item.id);
+                                            setAnnotationActionError(null);
+                                          } else {
+                                            setCopiedAnnotationId(null);
+                                            setAnnotationActionError("复制失败，请手动选中复制");
+                                          }
+                                        });
+                                      }}
+                                      data-testid={`review-annotation-copy-${item.id}`}
+                                    >
+                                      <ClipboardCopy size={12} aria-hidden="true" />
+                                      <span>{copiedAnnotationId === item.id ? "已复制" : "复制返修指令"}</span>
+                                    </button>
+                                    {item.status === "open" ? (
+                                      <button
+                                        type="button"
+                                        className="ext-btn-outlined ext-btn-outlined--keep"
+                                        disabled={isGlobalReadonly || annotationBusyId !== null}
+                                        onClick={() => void handleToggleAnnotationStatus(item)}
+                                        data-testid={`review-annotation-resolve-${item.id}`}
+                                      >
+                                        <Check size={12} aria-hidden="true" />
+                                        <span>{busy ? "处理中…" : "标为已解决"}</span>
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="ext-btn-outlined"
+                                        disabled={isGlobalReadonly || annotationBusyId !== null}
+                                        onClick={() => void handleToggleAnnotationStatus(item)}
+                                        data-testid={`review-annotation-reopen-${item.id}`}
+                                      >
+                                        <RotateCcw size={12} aria-hidden="true" />
+                                        <span>{busy ? "处理中…" : "重新打开"}</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </section>
+          )}
 
           <div className="queue-list" data-testid="review-queue-list">
             {queueTab === "handled" && (externalResolvedCountDisplay > 0 || externalArchivedCount > 0) && (
@@ -1911,6 +1895,9 @@ export function ReviewPage() {
                           <span className="loc-chips">
                             <span className="loc-chip">{stepLabel}</span>
                             <span className="loc-chip loc-chip--scene">{isCatchall ? "未推送" : "外部"}</span>
+                            {queueTab === "pending" && (
+                              <span className="queue-item-state-tag queue-item-state-tag--external">已写入</span>
+                            )}
                           </span>
                           {queueTab === "handled" ? (
                             <span className="q-metric q-metric--done">已处理</span>
@@ -1974,6 +1961,9 @@ export function ReviewPage() {
                       <div className="queue-item-sub">
                         <span className="loc-chips">
                           <span className="loc-chip">{stepLabel}</span>
+                          {queueTab === "pending" && (
+                            <span className="queue-item-state-tag queue-item-state-tag--proposal">未改原文</span>
+                          )}
                         </span>
                         {conflict ? (
                           <span className="queue-item-stat queue-item-stat--warn">有冲突</span>
@@ -2041,11 +2031,7 @@ export function ReviewPage() {
         {/* 2. 中区：结构化改动画布 */}
         <section className="review-stage" aria-label="改动审核区" data-testid="review-stage">
           {isGlobalReadonly && (
-            <div className="diff-card stage-banner" data-testid="review-readonly-banner" role="status">
-              <div className="diff-card-bar">
-                <strong>只读模式：仅可查看，不可修改</strong>
-              </div>
-            </div>
+            <ReadonlyBanner canExport={false} testId="review-readonly-banner" />
           )}
 
           {batchProgress && (
@@ -2100,14 +2086,15 @@ export function ReviewPage() {
                 </div>
                 <button
                   type="button"
-                  className="btn btn-sm btn-primary"
+                  className={cn("btn btn-sm", isGlobalReadonly ? "btn-soft btn-baseline-readonly" : "btn-primary")}
                   disabled={isGlobalReadonly || baselineInitBusy}
-                  title={isGlobalReadonly ? "只读模式不可建立对照原稿" : "以当前磁盘正式文稿建立审阅对照原稿"}
+                  aria-disabled={isGlobalReadonly || baselineInitBusy}
+                  title={isGlobalReadonly ? "只读模式下不可建立对照原稿，请先在应用设置切换档位" : "以当前磁盘正式文稿建立审阅对照原稿"}
                   onClick={() => void handleInitBaseline()}
                   data-testid="review-baseline-init-btn"
                 >
                   <CheckCircle2 size={13} aria-hidden="true" />
-                  <span>{baselineInitBusy ? "建立中…" : "立即建立对照原稿"}</span>
+                  <span>{baselineInitBusy ? "建立中…" : isGlobalReadonly ? "只读不可建立" : "立即建立对照原稿"}</span>
                 </button>
               </div>
               {baselineInitError && (
@@ -2123,14 +2110,14 @@ export function ReviewPage() {
           {shotParam && totalPendingCount > 0 && (
             <div className="diff-card" data-testid="review-shot-notice">
               <div className="diff-card-bar">
-                <span>画面选片请前往暗房</span>
+                <span>画面选片请前往选片与任务</span>
                 <button
                   type="button"
                   className="btn btn-sm btn-soft"
                   onClick={() => navigate("generation")}
                   data-testid="review-go-generation"
                 >
-                  去暗房
+                  去选片与任务
                 </button>
               </div>
             </div>
@@ -2141,9 +2128,9 @@ export function ReviewPage() {
               <div className="stage-empty-badge">
                 <Check size={20} />
               </div>
-              <h2 className="stage-empty-title">暂无待审文稿</h2>
+              <h2 className="stage-empty-title">暂无待确认改稿</h2>
               <p className="stage-empty-desc">
-                画面候选请前往暗房选片
+                这里是改文字稿的地方，当前正式稿件安全。画面候选请前往选片与任务。
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
@@ -2152,7 +2139,7 @@ export function ReviewPage() {
                   onClick={() => navigate("generation")}
                   data-testid="review-go-generation"
                 >
-                  去暗房
+                  挑图挑视频请去选片与任务
                 </button>
                 {totalHandledCount > 0 && (
                   <button
@@ -2212,25 +2199,40 @@ export function ReviewPage() {
               </div>
               <h2 className="stage-empty-title">
                 {activeEntries.length > 0 && categoryFilter !== "all"
-                  ? "当前分类暂无"
+                  ? "当前分类暂无改动"
                   : queueTab === "pending"
-                    ? "暂无待审"
-                    : "暂无记录"}
+                    ? "当前暂无待确认改稿"
+                    : "暂无已处理记录"}
               </h2>
-              {activeEntries.length > 0 && categoryFilter !== "all" ? (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => setCategoryFilter("all")}
-                  data-testid="review-reset-category"
-                >
-                  查看全部
-                </button>
-              ) : queueTab === "pending" && totalHandledCount > 0 ? (
-                <button type="button" className="btn btn-soft" onClick={() => setQueueTab("handled")}>
-                  已处理（{totalHandledCount}）
-                </button>
-              ) : null}
+              <p className="stage-empty-desc">
+                这里是确认文字稿修改的地方；当前正式稿件安全，不会被改动。
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {activeEntries.length > 0 && categoryFilter !== "all" ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setCategoryFilter("all")}
+                    data-testid="review-reset-category"
+                  >
+                    查看全部
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => navigate("generation")}
+                    data-testid="review-go-generation"
+                  >
+                    挑图挑视频请去选片与任务
+                  </button>
+                )}
+                {queueTab === "pending" && totalHandledCount > 0 && (
+                  <button type="button" className="btn btn-soft" onClick={() => setQueueTab("handled")}>
+                    已处理（{totalHandledCount}）
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </section>

@@ -674,13 +674,14 @@ describe("F3f 集中审核中枢 UI 夜间审计回归", () => {
     });
 
     render(<ReviewPage />);
-    const adoptBtn = await screen.findByTestId("review-adopt-primary");
-    await waitFor(() => expect(adoptBtn).not.toBeDisabled());
+    const applyBtn = await screen.findByTestId("review-apply");
+    await waitFor(() => expect(applyBtn).not.toBeDisabled());
+    expect(screen.queryByTestId("review-adopt-primary")).not.toBeInTheDocument();
 
     empty = true;
     emitFilesChanged(SUMMARY_FIXTURE.projectRoot, ["review-queue"]);
     expect(await screen.findByTestId("review-empty-stage")).toBeInTheDocument();
-    expect(screen.getByTestId("review-adopt-primary")).toBeDisabled();
+    expect(screen.queryByTestId("review-adopt-primary")).not.toBeInTheDocument();
   });
 
   it("D06_ui_review_center-05: 局部保留模式下脱敏后相等的可编辑字段仍可查看和勾选，不产生隐藏保留计数", async () => {

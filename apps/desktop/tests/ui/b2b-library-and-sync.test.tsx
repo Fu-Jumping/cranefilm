@@ -112,6 +112,7 @@ describe("B2-B 前端：槽位排序占位符同步、素材库视图、模型�
   });
 
   it("LibraryPage 渲染 5 筛选页签、原图缺失高亮、切模型阻断且零粗左彩条/零 OS 路径", async () => {
+    const user = userEvent.setup();
     const refItems = [
       {
         id: "ref_miss_1",
@@ -167,9 +168,12 @@ describe("B2-B 前端：槽位排序占位符同步、素材库视图、模型�
     for (const tab of ["全部(1)", "外部原图(1)", "自生素材(0)", "未引用(1)", "原图缺失(1)"]) {
       expect(screen.getByRole("tab", { name: tab })).toBeInTheDocument();
     }
-    for (const label of ["重连原图", "清理孤立文件", "导入参考图片"]) {
-      const btn = screen.getByRole("button", { name: label });
-      expect(btn.textContent?.trim().length).toBeLessThanOrEqual(4);
+    for (const label of ["维护", "导入素材"]) {
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    }
+    await user.click(screen.getByTestId("library-maintenance-menu-btn"));
+    for (const label of ["重连丢图", "清理旧图", "回收站"]) {
+      expect(screen.getByRole("menuitem", { name: label })).toBeInTheDocument();
     }
   });
 
@@ -279,16 +283,17 @@ describe("B2-B 前端：槽位排序占位符同步、素材库视图、模型�
     } as unknown as DesktopBridge;
 
     const { unmount } = render(<LibraryPage />);
-    const importBtnBefore = await screen.findByRole("button", { name: "导入参考图片" });
+    const importBtnBefore = await screen.findByTestId("library-media-ingest");
     expect(importBtnBefore).toHaveClass("is-primary");
 
-    // 清理孤图弹窗打开时，「导入参考图片」让出实心主色，「清理」唯一持主色
-    await user.click(screen.getByRole("button", { name: "清理孤立文件" }));
+    // 清理孤图弹窗打开时，「导入素材」让出实心主色，「清理」唯一持主色
+    await user.click(screen.getByTestId("library-maintenance-menu-btn"));
+    await user.click(screen.getByTestId("library-clean-btn"));
     const cleanDialog = screen.getByRole("dialog", { name: "清理孤图" });
     expect(within(cleanDialog).getByRole("button", { name: "清理" })).toHaveClass("is-primary");
-    expect(screen.getByRole("button", { name: "导入参考图片" })).not.toHaveClass("is-primary");
+    expect(screen.getByTestId("library-media-ingest")).not.toHaveClass("is-primary");
     await user.click(within(cleanDialog).getByRole("button", { name: "取消" }));
-    expect(screen.getByRole("button", { name: "导入参考图片" })).toHaveClass("is-primary");
+    expect(screen.getByTestId("library-media-ingest")).toHaveClass("is-primary");
     unmount();
 
     // GenerationPage 对 paused-for-auth 渲染明确引导按钮

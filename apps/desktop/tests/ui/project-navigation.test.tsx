@@ -39,8 +39,8 @@ describe("App Shell · 左侧项目导航与底部 7 步工作流条", () => {
     expect(sideLinks.map((link) => link.getAttribute("aria-label"))).toEqual([
       "工作流",
       "项目总览",
-      "集中审核",
-      "暗房选片",
+      "改稿确认",
+      "选片与任务",
       "素材库",
       "应用设置",
     ]);
@@ -166,9 +166,9 @@ describe("App Shell · 左侧项目导航与底部 7 步工作流条", () => {
 
   it("切换当前页后导航高亮随之移动", () => {
     const view = render(<ProjectNavigation current="planning" />);
-    fireEvent.click(projectEntries().getByRole("link", { name: "集中审核" }));
+    fireEvent.click(projectEntries().getByRole("link", { name: "改稿确认" }));
     view.rerender(<ProjectNavigation current="review" />);
-    expect(projectEntries().getByRole("link", { name: "集中审核" })).toHaveAttribute("aria-current", "page");
+    expect(projectEntries().getByRole("link", { name: "改稿确认" })).toHaveAttribute("aria-current", "page");
     expect(projectEntries().getByRole("link", { name: "工作流" })).not.toHaveAttribute("data-active", "true");
   });
 });

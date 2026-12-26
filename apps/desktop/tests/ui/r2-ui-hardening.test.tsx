@@ -387,10 +387,9 @@ describe("R2 UI 加固 · P0 回归", () => {
     fireEvent.click(screen.getByRole("button", { name: "撤销" }));
     expect(titleInput.value).toBe("含内部编号 chr-001 标题");
 
-    // 2) 空封面隐藏裁切框
-    fireEvent.click(screen.getByTestId("publish-open-crop-modal"));
-    expect(screen.queryByTestId("crop-drag-box")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    // 2) 未选封面时禁用「裁切封面」按钮并显示提示
+    expect(screen.getByTestId("publish-open-crop-modal")).toBeDisabled();
+    expect(screen.getByTestId("publish-cover-empty-hint")).toHaveTextContent("请先选择一张封面图");
 
     // 3) 导入封面传图片 filters
     fireEvent.click(screen.getByTestId("publish-upload-cover"));
@@ -824,13 +823,15 @@ describe("R2 UI 加固 · P1 回归", () => {
     render(<LibraryPage />);
     await screen.findByTestId("library-page");
 
-    // 1) selectFiles 传图片 filters
-    fireEvent.click(screen.getByRole("button", { name: "导入参考图片" }));
+    // 1) selectFiles 传图片 filters（经统一「导入素材」面板触发）
+    fireEvent.click(screen.getByTestId("library-media-ingest"));
+    fireEvent.click(screen.getByTestId("library-import-ref-images"));
     await waitFor(() =>
       expect(selectFilesMock).toHaveBeenCalledWith({
         filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] }],
       }),
     );
+    fireEvent.click(screen.getByTestId("library-ingest-cancel"));
 
     // 2) 指派对话框空兜底输入框不预填 chr-001 / shot-001
     fireEvent.click(await screen.findByRole("button", { name: "指派" }));
@@ -911,7 +912,7 @@ describe("R2 UI 加固 · P2 回归", () => {
     });
 
     render(<GenerationPage />);
-    fireEvent.click(await screen.findByRole("tab", { name: "账本" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "花销账本" }));
     fireEvent.click(await screen.findByRole("button", { name: "按对象" }));
     expect(await screen.findByText("暂无记录")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "按类别" }));
@@ -1203,6 +1204,7 @@ describe("R2 冷审返修回归", () => {
 
   it("CR-P2: Step 7 裁切导出期间禁用 publish-save-now，且仅保存封面分支不让 saveStatus 停留在 saving", async () => {
     const initial = createEmptyPublishBundle();
+    initial.cover.masterCoverRelPath = "assets/current-cover.png";
     let releaseCrop!: (body: ReturnType<typeof okBody>) => void;
     let releaseCoverSave!: (body: ReturnType<typeof okBody>) => void;
     let sentCoverOnlyBody: typeof initial | null = null;

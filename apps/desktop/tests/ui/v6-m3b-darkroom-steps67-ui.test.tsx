@@ -219,20 +219,9 @@ describe("V6-M3B 暗房多视角/瑕疵/入库、素材库批量入库与 Step 7
     await waitFor(() => expect(defectCalls).toHaveLength(2));
     expect(defectCalls[1]).toMatchObject({ knownDefects: [] });
 
-    // 打开批量外部入库弹窗并提交
-    fireEvent.click(screen.getByTestId("gen-ingest-open"));
-    expect(screen.getByTestId("gen-ingest-dialog")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("gen-ingest-pick-dir"));
-    await waitFor(() => expect(selectDir).toHaveBeenCalledOnce());
-    fireEvent.click(screen.getByTestId("gen-ingest-submit"));
-    await waitFor(() => expect(ingestCalls).toHaveLength(1));
-    expect(ingestCalls[0]).toMatchObject({
-      mode: "batch",
-      sourceDir: "/tmp/external-batch",
-      category: "auto",
-      enable: true,
-    });
-    expect(await screen.findByTestId("gen-notice")).toHaveTextContent("已导入 3 个素材");
+    // S2B：重复导入弹窗已迁出至素材库，选片与任务页仅保留单入口跳转按钮
+    expect(screen.queryByTestId("gen-ingest-open")).not.toBeInTheDocument();
+    expect(screen.getByTestId("gen-goto-library-import")).toBeInTheDocument();
   });
 
   it("LibraryPage 支持批量收编入库（selectDirectory + POST /api/media/ingest）", async () => {
@@ -273,7 +262,7 @@ describe("V6-M3B 暗房多视角/瑕疵/入库、素材库批量入库与 Step 7
     fireEvent.click(screen.getByTestId("library-ingest-submit"));
     await waitFor(() => expect(ingestCalls).toHaveLength(1));
     expect(ingestCalls[0]).toMatchObject({ mode: "batch", sourceDir: "/tmp/library-ingest", enable: true });
-    expect(await screen.findByRole("status")).toHaveTextContent("已导入 2 个素材至暗房");
+    expect(await screen.findByRole("status")).toHaveTextContent("已导入 2 个素材至选片与任务");
   });
 
   it("PublishWorkspace 精简内置 AI 起草与生图按钮，支持 0 额度本地导入封面", async () => {

@@ -774,6 +774,14 @@ export function ProposalReviewCard({
 
       <div className="stage-body" data-testid="proposal-review-card">
         <div className="stage-column">
+          <div
+            className="review-state-banner review-state-banner--proposal"
+            data-testid="review-state-banner-proposal"
+            role="status"
+          >
+            <strong>尚未改原文（勾选 = 写入）</strong>
+            <span>勾选要接受的改动，点击「应用所选改动」才会写入正式稿；取消勾选或拒绝不会改原文。</span>
+          </div>
           <div className="stage-loc stage-loc--body" data-testid="review-stage-loc">
             <span className="loc-chip">{stepBadge}</span>
             {[...new Set(detail.targetDiffs.map((td) => friendlyObjectLabelFromRelPath(td.relPath)))].map((label) => (
@@ -1308,10 +1316,10 @@ export function ProposalReviewCard({
                     className="btn btn-sm btn-confirm"
                     disabled={opBusy !== null || visibleCheckedCount === 0 || hasConflict}
                     onClick={() => void applyNow()}
-                    title={hasConflict ? "存在冲突，请先按最新内容重算基线" : "采用勾选的改动"}
+                    title={hasConflict ? "存在冲突，请先按最新内容重算基线" : "把勾选的改动写入正式稿"}
                     data-testid="review-apply"
                   >
-                    {opBusy === "apply" ? "写入中…" : "采用"}
+                    {opBusy === "apply" ? "写入中…" : "应用所选改动"}
                   </button>
                 </div>
               </div>

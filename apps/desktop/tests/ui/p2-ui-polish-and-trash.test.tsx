@@ -836,6 +836,7 @@ describe("Stage 3 Wave D1a (S3-9): U-162..U-171 + Safe-Trash UI Drawer", () => {
     });
 
     render(<LibraryPage />);
+    fireEvent.click(await screen.findByTestId("library-maintenance-menu-btn"));
     const trashBtn = await screen.findByTestId("library-trash-btn");
     fireEvent.click(trashBtn);
 

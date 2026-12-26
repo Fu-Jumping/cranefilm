@@ -320,6 +320,7 @@ describe("B3-C / V5 P4 UI：Step 7 独立发布物料页（#/publish）与手机
     bundle.platforms.douyin.tags = ["标签一"];
     bundle.platforms.bilibili.mainTopic = "单主话题";
     bundle.platforms.bilibili.tags = ["标签A", "标签B"];
+    bundle.cover.masterCoverRelPath = "02_世界设定/当前封面.png";
 
     const payloadOf = (b: typeof bundle) => ({
       bundle: b,
@@ -389,10 +390,11 @@ describe("B3-C / V5 P4 UI：Step 7 独立发布物料页（#/publish）与手机
     // 绝对不请求 /api/sequence
     expect(apiSpy.mock.calls.some(([, pathUrl]) => String(pathUrl).includes("sequence"))).toBe(false);
 
-    // B-5：真实校验 PublishWorkspace 全部渲染按钮汉字长度 <= 4
+    // B-5：S2B 收敛重复复制按钮，主按钮「复制整套文案」（<=6 汉字）突出，其余按钮 <=4 汉字
     for (const btn of Array.from(screen.getByTestId("publish-workspace").querySelectorAll("button"))) {
       const han = (btn.textContent ?? "").match(/[\u4e00-\u9fff]/gu) ?? [];
-      expect(han.length, `发布页按钮「${btn.textContent}」汉字不得超过 4 个`).toBeLessThanOrEqual(4);
+      const limit = btn.getAttribute("data-testid") === "publish-copy-bundle" ? 6 : 4;
+      expect(han.length, `发布页按钮「${btn.textContent}」汉字不得超过 ${limit} 个`).toBeLessThanOrEqual(limit);
     }
 
     // 备选标题复制绝不带「备选：」前缀
@@ -561,8 +563,9 @@ describe("B3-C / V5 P4 UI：Step 7 独立发布物料页（#/publish）与手机
 
     await waitFor(() => expect(screen.getByTestId("reference-card-ref-01")).toBeInTheDocument());
 
-    // 原生目录重连按钮调用 selectDirectory
-    fireEvent.click(screen.getByRole("button", { name: "重连原图" }));
+    // 原生目录重连按钮收入「维护」菜单，点击后调用 selectDirectory
+    fireEvent.click(screen.getByTestId("library-maintenance-menu-btn"));
+    fireEvent.click(screen.getByTestId("library-relink-btn"));
     fireEvent.click(screen.getByTestId("library-select-relink-dir"));
     await waitFor(() => expect(selectDir).toHaveBeenCalledOnce());
 

@@ -212,8 +212,8 @@ export function CommandPalette() {
         {
           id: "hub:review",
           group: "项目视图",
-          title: "集中审核",
-          keywords: "review proposal diff",
+          title: "改稿确认",
+          keywords: "review proposal diff 集中审核 审核 改稿",
           icon: LayoutDashboard,
           action: () => {
             closePalette();
@@ -223,8 +223,8 @@ export function CommandPalette() {
         {
           id: "hub:generation",
           group: "项目视图",
-          title: "暗房选片",
-          keywords: "generation pick task darkroom",
+          title: "选片与任务",
+          keywords: "generation pick task darkroom 暗房选片 暗房 选片 任务 账本",
           icon: LayoutDashboard,
           action: () => {
             closePalette();

@@ -192,53 +192,11 @@ describe("模块 4D 桌面前端：暗房来源展示与折叠表单、素材库
     expect(screen.getByTestId("gen-detail-platform")).toHaveTextContent("Midjourney");
     expect(screen.getByTestId("gen-detail-note")).toHaveTextContent("外生定妆初稿");
 
-    // 2. 打开导入弹窗：分类含「风格」，「记录来源信息（可选）」默认折叠
-    fireEvent.click(screen.getByTestId("gen-ingest-open"));
-    const dialog = await screen.findByTestId("gen-ingest-dialog");
-    expect(dialog).toBeInTheDocument();
+    // 2. S2B：重复导入弹窗已迁出至素材库，暗房仅保留跳往素材库的单入口
+    expect(screen.queryByTestId("gen-ingest-open")).not.toBeInTheDocument();
+    expect(screen.getByTestId("gen-goto-library-import")).toBeInTheDocument();
 
-    const categorySelect = screen.getByTestId("gen-ingest-category") as HTMLSelectElement;
-    expect([...categorySelect.options].some((opt) => opt.value === "style" && opt.textContent === "风格")).toBe(true);
-
-    const detailsEl = screen.getByTestId("gen-ingest-provenance-details") as HTMLDetailsElement;
-    expect(detailsEl.open).toBe(false);
-
-    // 3. 未填来源信息、未勾跳过重复时提交 -> 请求体与旧契约严格一致（无空字符串键、无 skipDuplicates: false）
-    fireEvent.change(screen.getByTestId("gen-ingest-dir-input"), { target: { value: "C:/external/plain-dir" } });
-    fireEvent.click(screen.getByTestId("gen-ingest-submit"));
-    await waitFor(() => expect(ingestBodies).toHaveLength(1));
-    expect(ingestBodies[0]).toEqual({
-      mode: "batch",
-      sourceDir: "C:/external/plain-dir",
-      category: "auto",
-      enable: true,
-    });
-
-    // 4. 再次打开弹窗并填写来源信息 + style + 跳过重复 -> 正确透传
-    fireEvent.click(screen.getByTestId("gen-ingest-open"));
-    await screen.findByTestId("gen-ingest-dialog");
-    fireEvent.change(screen.getByTestId("gen-ingest-dir-input"), { target: { value: "C:/external/style-dir" } });
-    fireEvent.change(screen.getByTestId("gen-ingest-category"), { target: { value: "style" } });
-    fireEvent.change(screen.getByTestId("gen-ingest-platform-input"), { target: { value: "Midjourney" } });
-    fireEvent.change(screen.getByTestId("gen-ingest-model-input"), { target: { value: "v6.1" } });
-    fireEvent.change(screen.getByTestId("gen-ingest-prompt-input"), { target: { value: "ink wash style" } });
-    fireEvent.change(screen.getByTestId("gen-ingest-note-input"), { target: { value: "美术基调" } });
-    fireEvent.click(screen.getByTestId("gen-ingest-skip-duplicates"));
-    fireEvent.click(screen.getByTestId("gen-ingest-submit"));
-    await waitFor(() => expect(ingestBodies).toHaveLength(2));
-    expect(ingestBodies[1]).toEqual({
-      mode: "batch",
-      sourceDir: "C:/external/style-dir",
-      category: "style",
-      enable: true,
-      skipDuplicates: true,
-      platform: "Midjourney",
-      model: "v6.1",
-      prompt: "ink wash style",
-      note: "美术基调",
-    });
-
-    // 5. 空闲时收到 .cranefilm/dreamina-bindings.json / media 文件变更事件 -> 自动柔和刷新
+    // 3. 空闲时收到 .cranefilm/dreamina-bindings.json / media 文件变更事件 -> 自动柔和刷新
     const callsBeforeEvent = queueCalls;
     (document.activeElement as HTMLElement | null)?.blur?.();
     act(() => {

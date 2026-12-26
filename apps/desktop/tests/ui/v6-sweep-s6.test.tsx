@@ -468,6 +468,7 @@ describe("SW-P0-12 / SW-P0-14 / SW-P1-06 / SW-P1-08 / SW-P1-28 / SW-P2-07 · Ste
     bundle.platforms.douyin.title = "测试主标题";
     bundle.platforms.douyin.titleCandidates = ["备选一"];
     bundle.platforms.douyin.body = "测试正文";
+    bundle.cover.masterCoverRelPath = "02_世界设定/square.png";
     const selectFiles = vi.fn(async () => []);
     const putBodies: unknown[] = [];
 
@@ -534,11 +535,12 @@ describe("SW-P0-12 / SW-P0-14 / SW-P1-06 / SW-P1-08 / SW-P1-28 / SW-P2-07 · Ste
     }
     fireEvent.click(screen.getByRole("button", { name: "按平台" }));
 
-    // 4. 打开裁切弹窗：空态高对比白字、拖拽越界 mouseup 不关窗、数字框清空缓冲
+    // 4. 打开裁切弹窗：拖拽越界 mouseup 不关窗、数字框（默认折叠在「精确数值微调」中）清空缓冲
     fireEvent.click(screen.getByTestId("publish-open-crop-modal"));
-    expect(screen.getByText(/暂无封面/).className).toContain("text-white/80");
-    await waitFor(() => expect(screen.getByTestId("crop-source-square.png")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("crop-source-square.png"));
+    const advancedDetails = screen.getByTestId("crop-advanced-details") as HTMLDetailsElement;
+    expect(advancedDetails.open).toBe(false);
+    advancedDetails.open = true;
+    await waitFor(() => expect(screen.getByTestId("crop-source-picker")).toBeInTheDocument());
 
     const modalBackdrop = screen.getByTestId("publish-crop-modal").parentElement!;
     fireEvent.click(modalBackdrop);
