@@ -562,19 +562,7 @@ describe("V6-M5 · 应用设置第 4 页签「生成扩展」完整流程", () =
       await waitFor(() =>
         expect(screen.getByTestId("settings-dreamina-install-info")).toHaveTextContent("已安装 · v1.4.2"),
       );
-      await waitFor(() =>
-        expect(screen.getByTestId("settings-dreamina-bound-canvas")).toHaveTextContent("旧画布一号"),
-      );
-
-      // 点击「打开网页画布」外链按钮 -> 必须先弹出外链二次确认弹窗再打开
-      fireEvent.click(screen.getByTestId("settings-dreamina-open-canvas"));
-      expect(openExternalUrl).not.toHaveBeenCalled();
-      expect(await screen.findByTestId("about-external-link-dialog")).toBeInTheDocument();
-      expect(screen.getByTestId("about-external-domain")).toHaveTextContent("dreamina.example.invalid");
-      fireEvent.click(screen.getByTestId("about-external-confirm"));
-      await waitFor(() =>
-        expect(openExternalUrl).toHaveBeenCalledWith("https://dreamina.example.invalid/canvas/canvas-01"),
-      );
+      expect(screen.getByTestId("settings-dreamina-canvas-moved-hint")).toBeInTheDocument();
 
       // 点击「浏览器授权登录」：调 start -> 弹出外链确认 -> 确认打开 -> wait -> 自动刷新已登录账号
       fireEvent.click(screen.getByTestId("settings-dreamina-login"));
@@ -588,15 +576,6 @@ describe("V6-M5 · 应用设置第 4 页签「生成扩展」完整流程", () =
       );
       await waitFor(() =>
         expect(screen.getByTestId("settings-dreamina-account-info")).toHaveTextContent("创作者小影"),
-      );
-
-      // 切换绑定已有画布
-      fireEvent.change(screen.getByTestId("settings-dreamina-canvas-select"), {
-        target: { value: "canvas-02" },
-      });
-      fireEvent.click(screen.getByTestId("settings-dreamina-bind-canvas"));
-      await waitFor(() =>
-        expect(screen.getByTestId("settings-dreamina-bound-canvas")).toHaveTextContent("续集分镜画布"),
       );
 
       // 切到 LibTV：保存凭据后清空输入框且不泄露明文、测试连接、清除凭据

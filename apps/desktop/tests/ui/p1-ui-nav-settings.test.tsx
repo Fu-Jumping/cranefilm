@@ -313,7 +313,7 @@ describe("U-086: ProjectConfigModal resetOverrides 三方合并与未保存关�
     onClose.mockClear();
     rerender(<ProjectConfigModal onClose={onClose} />);
     fireEvent.change(screen.getByTestId("project-config-aspect-ratio"), { target: { value: "9:16" } });
-    fireEvent.click(screen.getByTestId("project-config-tab-image"));
+    fireEvent.click(screen.getByTestId("project-config-tab-rules"));
     fireEvent.click(screen.getByTestId("project-config-reset-image-avoid"));
     fireEvent.click(screen.getByTestId("project-config-reset-image-confirm"));
 

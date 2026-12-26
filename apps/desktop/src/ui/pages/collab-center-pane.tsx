@@ -376,6 +376,10 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
 
   return (
     <div className="collab-pane" data-testid="project-config-pane-collab">
+      <p className="collab-intro" data-testid="collab-intro-hint">
+        配合外部 AI 编程工具改稿时使用；只在本软件内创作可跳过。
+      </p>
+
       {/* 区 1：编辑器与规则同步 */}
       <section className="collab-section" aria-label="编辑器与规则同步" data-testid="collab-section-ide">
         <div className="collab-section__head">
@@ -485,21 +489,32 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
           </div>
         </div>
 
-        <p
-          className={`collab-shared-note${openStandardReady ? "" : " collab-shared-note--warn"}`}
-          data-ready={openStandardReady ? "true" : "false"}
-          data-testid="collab-shared-entry-status"
-        >
-          {openStandardReady ? (
-            <CheckCircle2 aria-hidden size={13} data-testid="collab-shared-entry-icon-ok" />
-          ) : (
-            <AlertTriangle aria-hidden size={13} data-testid="collab-shared-entry-icon-warn" />
-          )}
-          <span>
-            通用开放标准入口（AGENTS.md、.agents/skills/ 与轻量宿主引导）：
-            {openStandardReady ? "已就绪" : "待同步"}
-          </span>
-        </p>
+        <details className="settings-details" data-testid="collab-engineering-details">
+          <summary className="settings-details__summary">
+            <span>查看工程规则文件与通用入口明细</span>
+            <span
+              className={`collab-pill ${openStandardReady ? "collab-pill--ok" : "collab-pill--warn"}`}
+              data-testid="collab-shared-entry-pill"
+            >
+              {openStandardReady ? "已就绪" : "待同步"}
+            </span>
+          </summary>
+          <p
+            className={`collab-shared-note${openStandardReady ? "" : " collab-shared-note--warn"}`}
+            data-ready={openStandardReady ? "true" : "false"}
+            data-testid="collab-shared-entry-status"
+          >
+            {openStandardReady ? (
+              <CheckCircle2 aria-hidden size={13} data-testid="collab-shared-entry-icon-ok" />
+            ) : (
+              <AlertTriangle aria-hidden size={13} data-testid="collab-shared-entry-icon-warn" />
+            )}
+            <span>
+              通用开放标准入口（AGENTS.md、.agents/skills/ 与轻量宿主引导）：
+              {openStandardReady ? "已就绪" : "待同步"}
+            </span>
+          </p>
+        </details>
       </section>
 
       {/* 区 2：一键复制 MCP 外部工具配置 */}
@@ -599,37 +614,6 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
               </div>
             )}
 
-            <div className="collab-hint-bar" data-testid="collab-mcp-path-hint">
-              <span>粘贴位置：{activeVariant.configPathHint}</span>
-            </div>
-
-            {activeVariant.fields && (
-              <dl className="collab-fields-grid" data-testid="collab-mcp-cherry-fields">
-                <dt>名称</dt>
-                <dd>{activeVariant.fields.name}</dd>
-                <dt>类型</dt>
-                <dd>{activeVariant.fields.type}</dd>
-                <dt>命令</dt>
-                <dd>{activeVariant.fields.command}</dd>
-                <dt>参数</dt>
-                <dd>{activeVariant.fields.args.join(" ")}</dd>
-                {activeVariant.fields.env && Object.keys(activeVariant.fields.env).length > 0 && (
-                  <>
-                    <dt>环境变量</dt>
-                    <dd>
-                      {Object.entries(activeVariant.fields.env)
-                        .map(([k, v]) => `${k}=${v}`)
-                        .join("；")}
-                    </dd>
-                  </>
-                )}
-              </dl>
-            )}
-
-            <pre className="collab-code-box" data-testid="collab-mcp-snippet">
-              <code>{activeVariant.snippet}</code>
-            </pre>
-
             <div className="collab-action-row">
               <div className="collab-action-group">
                 <button
@@ -670,6 +654,44 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
                 </span>
               )}
             </div>
+
+            <details className="settings-details" data-testid="collab-mcp-code-details">
+              <summary className="settings-details__summary">
+                <span>查看配置文件代码与写入位置（进阶）</span>
+              </summary>
+              <div className="settings-details__body">
+                <div className="collab-hint-bar" data-testid="collab-mcp-path-hint">
+                  <span>粘贴位置：{activeVariant.configPathHint}</span>
+                </div>
+
+                {activeVariant.fields && (
+                  <dl className="collab-fields-grid" data-testid="collab-mcp-cherry-fields">
+                    <dt>名称</dt>
+                    <dd>{activeVariant.fields.name}</dd>
+                    <dt>类型</dt>
+                    <dd>{activeVariant.fields.type}</dd>
+                    <dt>命令</dt>
+                    <dd>{activeVariant.fields.command}</dd>
+                    <dt>参数</dt>
+                    <dd>{activeVariant.fields.args.join(" ")}</dd>
+                    {activeVariant.fields.env && Object.keys(activeVariant.fields.env).length > 0 && (
+                      <>
+                        <dt>环境变量</dt>
+                        <dd>
+                          {Object.entries(activeVariant.fields.env)
+                            .map(([k, v]) => `${k}=${v}`)
+                            .join("；")}
+                        </dd>
+                      </>
+                    )}
+                  </dl>
+                )}
+
+                <pre className="collab-code-box" data-testid="collab-mcp-snippet">
+                  <code>{activeVariant.snippet}</code>
+                </pre>
+              </div>
+            </details>
           </>
         )}
       </section>
@@ -768,9 +790,16 @@ export function CollabCenterPane({ isReadOnly, onPrimaryIdeUpdated, onSyncingCha
         )}
 
         {!handoffLoading && handoff !== null && (
-          <pre className="collab-code-box collab-code-box--prompt" data-testid="collab-handoff-preview">
-            {handoff.promptText}
-          </pre>
+          <details className="settings-details" data-testid="collab-handoff-code-details">
+            <summary className="settings-details__summary">
+              <span>预览完整交接指令内容</span>
+            </summary>
+            <div className="settings-details__body">
+              <pre className="collab-code-box collab-code-box--prompt" data-testid="collab-handoff-preview">
+                {handoff.promptText}
+              </pre>
+            </div>
+          </details>
         )}
       </section>
     </div>

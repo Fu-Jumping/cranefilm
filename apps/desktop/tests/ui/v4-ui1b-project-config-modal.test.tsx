@@ -129,9 +129,9 @@ describe("V4 UI-1B · 4 页签「项目配置」弹窗", () => {
 
     expect(await screen.findByTestId("project-config-pane-specs")).toBeInTheDocument();
     expect(screen.getByTestId("project-config-tab-specs")).toHaveAttribute("data-active", "true");
-    expect(screen.getByTestId("project-config-tab-style")).toBeInTheDocument();
-    expect(screen.getByTestId("project-config-tab-image")).toBeInTheDocument();
-    expect(screen.getByTestId("project-config-tab-video")).toBeInTheDocument();
+    expect(screen.getByTestId("project-config-tab-rules")).toBeInTheDocument();
+    expect(screen.getByTestId("project-config-tab-canvas")).toBeInTheDocument();
+    expect(screen.getByTestId("project-config-tab-collab")).toBeInTheDocument();
 
     // 26 图 + 39 视真实模型目录
     expect(screen.getByTestId("project-config-image-model").querySelectorAll("option")).toHaveLength(LIBTV_IMAGE_MODELS.length);
@@ -150,14 +150,11 @@ describe("V4 UI-1B · 4 页签「项目配置」弹窗", () => {
     fireEvent.change(screen.getByTestId("project-config-image-model"), { target: { value: "mj-v8.2" } });
     fireEvent.click(screen.getByTestId("project-config-overwrite-shots"));
 
-    // 切到风格策略修改
-    fireEvent.click(screen.getByTestId("project-config-tab-style"));
-    expect(screen.getByTestId("project-config-pane-style")).toBeInTheDocument();
+    // 切到「画面与视频规则」统一修改风格策略与视频规则
+    fireEvent.click(screen.getByTestId("project-config-tab-rules"));
+    expect(screen.getByTestId("project-config-pane-rules")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("project-config-style-reference"));
     fireEvent.click(screen.getByTestId("project-config-turnaround-white-bg"));
-
-    // 切到视频规则修改 4 项开关之一
-    fireEvent.click(screen.getByTestId("project-config-tab-video"));
     fireEvent.click(screen.getByTestId("project-config-video-seg-duration"));
 
     fireEvent.click(screen.getByTestId("project-config-save"));
@@ -198,7 +195,7 @@ describe("V4 UI-1B · 4 页签「项目配置」弹窗", () => {
     installDesktopStub({ apiRequest: api });
     render(<ProjectConfigModal onClose={vi.fn()} initialTab="image" />);
 
-    expect(await screen.findByTestId("project-config-pane-image")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-config-pane-rules")).toBeInTheDocument();
     expect(screen.getByTestId("project-config-image-override-count")).toHaveTextContent("3/8 镜已改写");
 
     // 第一次点击只打开二次确认，不立刻发请求
@@ -213,8 +210,7 @@ describe("V4 UI-1B · 4 页签「项目配置」弹窗", () => {
     );
     expect(resetCalls).toEqual([{ scope: "image-avoid" }]);
 
-    // 切到视频规则同样走二次确认
-    fireEvent.click(screen.getByTestId("project-config-tab-video"));
+    // 同页「视频规则」分组同样走二次确认
     expect(screen.getByTestId("project-config-video-override-count")).toHaveTextContent("2/8 镜已改写");
     fireEvent.click(screen.getByTestId("project-config-reset-video-style"));
     fireEvent.click(screen.getByTestId("project-config-reset-video-confirm"));
@@ -257,13 +253,13 @@ describe("V6-M1 · 应用设置 3 页签与快捷入口", () => {
     }
     expect(screen.queryByTestId("settings-tab-extrefs")).toBeNull();
 
-    // 已打开项目时左侧栏底部显示「本项目配置 →」
-    const shortcutBtn = screen.getByTestId("settings-goto-project-config");
-    expect(shortcutBtn).toHaveTextContent("项目配置");
+    // 左下重复的「项目配置」快捷按钮已移除（避免与顶栏入口重复）
+    expect(screen.queryByTestId("settings-goto-project-config")).toBeNull();
 
-    // 常用快捷键卡片（已移除 Ctrl+/ 全局助手快捷键）
+    // 常用快捷键卡片（保留 Ctrl+, / Ctrl+K / Ctrl+Z / Ctrl+Y，无 Ctrl+/）
     const shortcutsCard = screen.getByTestId("settings-shortcuts-card");
     expect(shortcutsCard).toHaveTextContent("Ctrl+,");
+    expect(shortcutsCard).toHaveTextContent("Ctrl+K");
     expect(shortcutsCard).not.toHaveTextContent("Ctrl+/");
     expect(shortcutsCard).toHaveTextContent("Ctrl+Z");
     expect(shortcutsCard).toHaveTextContent("Ctrl+Y");
@@ -273,9 +269,8 @@ describe("V6-M1 · 应用设置 3 页签与快捷入口", () => {
     await waitFor(() => expect(savedBodies.length).toBeGreaterThan(0));
     expect(savedBodies.at(-1)).toMatchObject({ themeMode: "light" });
 
-    // 点击「本项目配置 →」直接跳转至 #/project-config，且绝不调用会把路由打回旧页的 onClose
-    fireEvent.click(shortcutBtn);
-    await waitFor(() => expect(window.location.hash).toBe("#/project-config"));
+    // 切到「生成扩展」可看到项目画布绑定迁移指引
+    fireEvent.click(screen.getByTestId("settings-tab-generation"));
     expect(onClose).not.toHaveBeenCalled();
   });
 });

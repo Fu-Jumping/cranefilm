@@ -372,7 +372,7 @@ describe("V6 Goal R1-C Part A 回归（U1-03..U1-16）", () => {
 
     failExtPatch = true;
     fireEvent.change(screen.getByTestId("settings-libtv-token-input"), { target: { value: "token-secret-xyz" } });
-    fireEvent.change(screen.getByTestId("settings-libtv-canvas-id"), { target: { value: "canvas-99" } });
+    fireEvent.change(screen.getByTestId("settings-libtv-account-url"), { target: { value: "https://alt.liblib.art" } });
     await user.click(screen.getByTestId("settings-libtv-save-cred"));
     await waitFor(() => expect(screen.getByTestId("settings-libtv-message")).toHaveAttribute("data-tone", "warn"));
     expect(screen.getByTestId("settings-libtv-message")).toHaveTextContent("保存失败");

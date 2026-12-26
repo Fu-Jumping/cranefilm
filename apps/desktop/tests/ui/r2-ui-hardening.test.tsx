@@ -305,12 +305,12 @@ describe("R2 UI 加固 · P0 回归", () => {
     });
 
     render(<ProjectConfigModal onClose={onClose} initialTab="image" />);
-    await screen.findByTestId("project-config-pane-image");
+    await screen.findByTestId("project-config-pane-rules");
     fireEvent.click(screen.getByTestId("project-config-reset-image-avoid"));
     fireEvent.click(screen.getByTestId("project-config-reset-image-confirm"));
 
     expect(screen.getByTestId("project-config-save")).toBeDisabled();
-    expect(screen.getByTestId("project-config-cancel")).toBeDisabled();
+    expect(screen.getByTestId("project-config-footer-close")).toBeDisabled();
     expect(screen.getByTestId("project-config-close")).toBeDisabled();
     fireEvent.click(screen.getByTestId("project-config-close"));
     fireEvent.keyDown(screen.getByTestId("project-config-modal"), { key: "Escape" });
@@ -319,7 +319,9 @@ describe("R2 UI 加固 · P0 回归", () => {
     await act(async () => {
       releaseReset();
     });
-    await waitFor(() => expect(screen.getByTestId("project-config-save")).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId("project-config-footer-close")).not.toBeDisabled());
+    expect(screen.getByTestId("project-config-close")).not.toBeDisabled();
+    expect(screen.getByTestId("project-config-save")).toBeDisabled();
     expect(resetCalls).toBe(1);
     expect(saveCalls).toBe(0);
 

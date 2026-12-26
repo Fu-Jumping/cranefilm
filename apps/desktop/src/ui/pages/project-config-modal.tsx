@@ -1,19 +1,22 @@
-// 全局「项目配置」5 页签居中模态弹窗（模型与规格 / 风格策略 / 图片规则 / 视频规则 / 外部 AI 协作）：
+// 全局「项目配置」4 页签居中模态弹窗（规格与模型 / 画面与视频规则 / 画布与生成绑定 / 外部 AI 协作）：
+// - 兼容旧路由深链接 ?tab=style|image|video，自动映射到「画面与视频规则」对应分组；
 // - 接入真实 26 图 + 39 视 65 模型目录，读写 project.config.yaml 与 .cranefilm/shot-overrides.json；
-// - 第 5 页签按需懒加载外部 AI 协作中心，打开其他页签时不额外发起协作状态请求；
-// - 样式全部基于语义化 CSS 变量，自然融入暗房青蓝设计令牌，不依赖修改 app.css。
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// - 「画布与生成绑定」与「外部 AI 协作」按需懒加载，打开默认页签时不额外发起请求。
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   Check,
+  ExternalLink,
   Film,
-  Image as ImageIcon,
-  Lock,
-  Palette,
+  KeyRound,
+  Link2,
   Plug,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  Settings,
   SlidersHorizontal,
+  Sparkles,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -24,30 +27,541 @@ import {
   describeVideoModel,
 } from "cranefilm/lib/libtv/model-catalog";
 
+import { notifyGenerationExtensionChanged } from "../components/extensions/generation-extension-provider.js";
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
+import { ExternalLinkConfirmDialog } from "../components/ui/external-link-confirm-dialog.js";
+import { ReadonlyBanner } from "../components/workspace/readonly-banner.js";
+import { desktopClient } from "../lib/api-client.js";
+import {
+  bindDreaminaCanvas,
+  getDreaminaCanvasState,
+  type DreaminaCanvasStateView,
+} from "../lib/generation-extension-client.js";
 import {
   projectConfigClient,
   type ProjectConfigResetScope,
   type ProjectConfigView,
 } from "../lib/project-config-client.js";
+import { navigate, type ProjectConfigTab } from "../lib/router.js";
+import { getOpenSummary, subscribeOpenSummary } from "../lib/session-store.js";
 import { refreshShellStatus, useWriteMode } from "../lib/shell-status.js";
+import type { AppSettingsView, GenerationExtensionSettings } from "../lib/types.js";
 import { CollabCenterPane } from "./collab-center-pane.js";
 import "./project-config-roughcut.css";
 
-export type ProjectConfigTabId = "specs" | "style" | "image" | "video" | "collab";
+export type ProjectConfigTabId = "specs" | "rules" | "canvas" | "collab";
+export type ProjectConfigLegacyTabId = ProjectConfigTab;
 
 export interface ProjectConfigModalProps {
   onClose: () => void;
-  initialTab?: ProjectConfigTabId;
+  initialTab?: ProjectConfigLegacyTabId;
+}
+
+type RulesSectionId = "style" | "image" | "video";
+
+function normalizeProjectConfigTab(raw: ProjectConfigLegacyTabId): { tab: ProjectConfigTabId; section: RulesSectionId | null } {
+  if (raw === "style" || raw === "image" || raw === "video") {
+    return { tab: "rules", section: raw };
+  }
+  if (raw === "rules" || raw === "canvas" || raw === "collab") {
+    return { tab: raw, section: null };
+  }
+  return { tab: "specs", section: null };
 }
 
 const TABS: ReadonlyArray<{ id: ProjectConfigTabId; label: string; icon: LucideIcon }> = [
-  { id: "specs", label: "模型与规格", icon: SlidersHorizontal },
-  { id: "style", label: "风格策略", icon: Palette },
-  { id: "image", label: "图片规则", icon: ImageIcon },
-  { id: "video", label: "视频规则", icon: Film },
+  { id: "specs", label: "规格与模型", icon: SlidersHorizontal },
+  { id: "rules", label: "画面与视频规则", icon: Film },
+  { id: "canvas", label: "画布与生成绑定", icon: Link2 },
   { id: "collab", label: "外部 AI 协作", icon: Plug },
 ];
+
+const DEFAULT_GENERATION_EXTENSION: GenerationExtensionSettings = {
+  enabled: false,
+  provider: "dreamina",
+  dreaminaCliPath: null,
+  dreaminaProfile: "default",
+  libtvAccountBaseUrl: "https://api2.liblib.art",
+  libtvCanvasBaseUrl: "https://api.liblib.tv",
+  libtvCanvasId: null,
+  libtvAllowInsecureLocalHttp: false,
+  libtvCredentialsConfigured: false,
+};
+
+/** 懒加载「画布与生成绑定」页签：承接项目级即梦画布绑定与 LibTV 画布 ID。 */
+function ProjectCanvasBindingPane({
+  isReadOnly,
+  onOpenAppSettings,
+}: {
+  isReadOnly: boolean;
+  onOpenAppSettings: () => void;
+}) {
+  const project = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
+  const projectRoot = project?.projectRoot ?? null;
+  const projectName = project?.projectName ?? null;
+
+  const [settingsView, setSettingsView] = useState<AppSettingsView | null>(null);
+  const [loadingSettings, setLoadingSettings] = useState(true);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+
+  const [canvasState, setCanvasState] = useState<DreaminaCanvasStateView | null>(null);
+  const [canvasBusy, setCanvasBusy] = useState(false);
+  const [newCanvasTitle, setNewCanvasTitle] = useState("");
+  const [selectedExistingCanvasId, setSelectedExistingCanvasId] = useState("");
+  const [canvasFeedback, setCanvasFeedback] = useState<{ tone: "info" | "ok" | "warn" | "danger"; text: string } | null>(null);
+
+  const [libtvCanvasIdInput, setLibtvCanvasIdInput] = useState("");
+  const [libtvSaving, setLibtvSaving] = useState(false);
+  const [libtvFeedback, setLibtvFeedback] = useState<{ tone: "info" | "ok" | "warn" | "danger"; text: string } | null>(null);
+
+  const [pendingExternalUrl, setPendingExternalUrl] = useState<string | null>(null);
+  const externalReturnFocusRef = useRef<HTMLButtonElement | null>(null);
+
+  const mountedRef = useRef(true);
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
+  const settingsSeqRef = useRef(0);
+  const canvasSeqRef = useRef(0);
+  const canvasMutationBusyRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pendingExternalUrl === null) {
+      externalReturnFocusRef.current = null;
+    }
+  }, [pendingExternalUrl]);
+
+  const loadSettings = useCallback(async (): Promise<void> => {
+    const seq = ++settingsSeqRef.current;
+    setLoadingSettings(true);
+    setSettingsError(null);
+    try {
+      const next = await desktopClient.getAppSettings();
+      if (!mountedRef.current || seq !== settingsSeqRef.current) return;
+      setSettingsView(next);
+      setLibtvCanvasIdInput(next.generationExtension?.libtvCanvasId ?? "");
+    } catch (cause: unknown) {
+      if (!mountedRef.current || seq !== settingsSeqRef.current) return;
+      setSettingsError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (mountedRef.current && seq === settingsSeqRef.current) {
+        setLoadingSettings(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSettings();
+    const onSettingsUpdated = (event: Event): void => {
+      const detail = (event as CustomEvent<AppSettingsView | undefined>).detail;
+      if (!detail?.generationExtension) return;
+      setSettingsView(detail);
+      setLibtvCanvasIdInput(detail.generationExtension.libtvCanvasId ?? "");
+    };
+    window.addEventListener("avw-settings-updated", onSettingsUpdated);
+    return () => {
+      window.removeEventListener("avw-settings-updated", onSettingsUpdated);
+    };
+  }, [loadSettings]);
+
+  const ext = settingsView?.generationExtension ?? DEFAULT_GENERATION_EXTENSION;
+
+  const loadDreaminaCanvas = useCallback(async (): Promise<void> => {
+    const seq = ++canvasSeqRef.current;
+    const startedRoot = projectRootRef.current;
+    if (!startedRoot) {
+      if (mountedRef.current) {
+        setCanvasState(null);
+        setCanvasBusy(false);
+      }
+      return;
+    }
+    setCanvasBusy(true);
+    setCanvasFeedback(null);
+    try {
+      const state = await getDreaminaCanvasState({ includeList: true });
+      if (!mountedRef.current || seq !== canvasSeqRef.current || projectRootRef.current !== startedRoot) return;
+      setCanvasState(state);
+      const list = state.items ?? [];
+      setSelectedExistingCanvasId((prev) => {
+        if (prev && list.some((item) => item.projectId === prev)) return prev;
+        if (state.canvas?.projectId && list.some((item) => item.projectId === state.canvas?.projectId)) {
+          return state.canvas.projectId;
+        }
+        return list[0]?.projectId ?? "";
+      });
+    } catch (cause: unknown) {
+      if (!mountedRef.current || seq !== canvasSeqRef.current || projectRootRef.current !== startedRoot) return;
+      setCanvasFeedback({ tone: "danger", text: `读取即梦画布失败：${cause instanceof Error ? cause.message : String(cause)}` });
+    } finally {
+      if (mountedRef.current && seq === canvasSeqRef.current && projectRootRef.current === startedRoot) {
+        setCanvasBusy(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (loadingSettings || !ext.enabled || ext.provider !== "dreamina") return;
+    if (projectRoot) {
+      void loadDreaminaCanvas();
+    }
+  }, [loadingSettings, ext.enabled, ext.provider, projectRoot, loadDreaminaCanvas]);
+
+  const handleCreateCanvas = async (): Promise<void> => {
+    if (isReadOnly || !projectRootRef.current || canvasMutationBusyRef.current) return;
+    const startedRoot = projectRootRef.current;
+    canvasMutationBusyRef.current = true;
+    setCanvasBusy(true);
+    setCanvasFeedback(null);
+    try {
+      const title = newCanvasTitle.trim() || (projectName ? `${projectName} · 即梦画布` : undefined);
+      const res = await bindDreaminaCanvas({
+        action: "create",
+        ...(title ? { title } : {}),
+      });
+      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
+      setNewCanvasTitle("");
+      setCanvasFeedback({ tone: "ok", text: `已绑定画布「${res.canvas.title}」` });
+      await loadDreaminaCanvas();
+      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
+      notifyGenerationExtensionChanged();
+    } catch (cause: unknown) {
+      if (mountedRef.current && projectRootRef.current === startedRoot) {
+        setCanvasFeedback({ tone: "danger", text: `新建画布失败：${cause instanceof Error ? cause.message : String(cause)}` });
+      }
+    } finally {
+      if (projectRootRef.current === startedRoot) {
+        canvasMutationBusyRef.current = false;
+        if (mountedRef.current) setCanvasBusy(false);
+      }
+    }
+  };
+
+  const handleBindExistingCanvas = async (): Promise<void> => {
+    if (isReadOnly || !projectRootRef.current || canvasMutationBusyRef.current) return;
+    const chosen = (canvasState?.items ?? []).find((item) => item.projectId === selectedExistingCanvasId);
+    if (!chosen) return;
+    const startedRoot = projectRootRef.current;
+    canvasMutationBusyRef.current = true;
+    setCanvasBusy(true);
+    setCanvasFeedback(null);
+    try {
+      const res = await bindDreaminaCanvas({
+        action: "bind",
+        projectId: chosen.projectId,
+        title: chosen.title,
+        webUrl: chosen.webUrl,
+      });
+      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
+      setCanvasFeedback({ tone: "ok", text: `已切换至「${res.canvas.title}」` });
+      await loadDreaminaCanvas();
+      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
+      notifyGenerationExtensionChanged();
+    } catch (cause: unknown) {
+      if (mountedRef.current && projectRootRef.current === startedRoot) {
+        setCanvasFeedback({ tone: "danger", text: `绑定失败：${cause instanceof Error ? cause.message : String(cause)}` });
+      }
+    } finally {
+      if (projectRootRef.current === startedRoot) {
+        canvasMutationBusyRef.current = false;
+        if (mountedRef.current) setCanvasBusy(false);
+      }
+    }
+  };
+
+  const handleSaveLibTvCanvasId = async (): Promise<void> => {
+    if (isReadOnly || libtvSaving) return;
+    setLibtvSaving(true);
+    setLibtvFeedback(null);
+    try {
+      const trimmed = libtvCanvasIdInput.trim();
+      const saved = await desktopClient.saveAppSettings({
+        generationExtension: { libtvCanvasId: trimmed.length > 0 ? trimmed : null },
+      });
+      if (!mountedRef.current) return;
+      setSettingsView(saved);
+      setLibtvCanvasIdInput(saved.generationExtension?.libtvCanvasId ?? "");
+      window.dispatchEvent(new CustomEvent("avw-settings-updated", { detail: saved }));
+      notifyGenerationExtensionChanged();
+      setLibtvFeedback({ tone: "ok", text: trimmed.length > 0 ? "已保存画布 ID" : "已清空画布 ID（使用默认画布）" });
+    } catch (cause: unknown) {
+      if (mountedRef.current) {
+        setLibtvFeedback({ tone: "danger", text: `保存画布 ID 失败：${cause instanceof Error ? cause.message : String(cause)}` });
+      }
+    } finally {
+      if (mountedRef.current) setLibtvSaving(false);
+    }
+  };
+
+  if (loadingSettings) {
+    return (
+      <div className="p-2 text-sm text-[var(--wb-ink-secondary)]" data-testid="project-canvas-loading">
+        正在读取生成扩展状态…
+      </div>
+    );
+  }
+
+  if (settingsError !== null) {
+    return (
+      <div className="space-y-3" data-testid="project-canvas-error">
+        <p className="settings-error" role="alert">{settingsError}</p>
+        <button type="button" className="settings-btn inline-flex items-center gap-1.5" onClick={() => void loadSettings()}>
+          <RefreshCw aria-hidden size={14} />
+          <span>重试</span>
+        </button>
+      </div>
+    );
+  }
+
+  if (!ext.enabled) {
+    return (
+      <div className="settings-empty-state" data-testid="project-canvas-disabled">
+        <h2 className="settings-empty-state__title">尚未开启软件内生成扩展</h2>
+        <p className="settings-empty-state__desc">
+          画布绑定仅在使用软件内生成扩展时生效；不会影响当前项目的剧本、分镜与本地导出。
+        </p>
+        <button
+          type="button"
+          className="settings-btn settings-btn--primary inline-flex items-center gap-1.5"
+          data-testid="project-canvas-goto-settings"
+          onClick={onOpenAppSettings}
+        >
+          <Settings aria-hidden size={14} />
+          <span>前往应用设置开启</span>
+        </button>
+      </div>
+    );
+  }
+
+  if (ext.provider === "mock") {
+    return (
+      <div className="settings-empty-state" data-testid="project-canvas-mock">
+        <h2 className="settings-empty-state__title">当前使用本地模拟平台</h2>
+        <p className="settings-empty-state__desc">
+          离线模拟生成不消耗费用，也无需绑定云端画布；如需接入真实平台，请前往应用设置切换。
+        </p>
+        <button
+          type="button"
+          className="settings-btn inline-flex items-center gap-1.5"
+          data-testid="project-canvas-goto-settings"
+          onClick={onOpenAppSettings}
+        >
+          <Settings aria-hidden size={14} />
+          <span>前往应用设置切换平台</span>
+        </button>
+      </div>
+    );
+  }
+
+  const canvasTitleCounts = new Map<string, number>();
+  for (const item of canvasState?.items ?? []) {
+    const key = item.title.trim() || "未命名画布";
+    canvasTitleCounts.set(key, (canvasTitleCounts.get(key) ?? 0) + 1);
+  }
+  const formatCanvasLabel = (title: string, projectId: string): string => {
+    const cleanTitle = title.trim() || "未命名画布";
+    const hasDuplicate = (canvasTitleCounts.get(cleanTitle) ?? 0) > 1;
+    if (!hasDuplicate) return cleanTitle;
+    const shortId = projectId.length > 6 ? projectId.slice(-6) : projectId;
+    return `${cleanTitle}（#${shortId}）`;
+  };
+
+  return (
+    <div className="settings-groups" data-testid="project-config-pane-canvas">
+      {ext.provider === "dreamina" && (
+        <section className="settings-group" aria-labelledby="project-canvas-dreamina-title" data-testid="project-canvas-dreamina-section">
+          <div className="settings-group__head">
+            <h2 id="project-canvas-dreamina-title" className="settings-group__title">
+              <Sparkles aria-hidden size={14} />
+              <span>即梦项目画布绑定</span>
+            </h2>
+            <p className="settings-group__desc">绑定关系保存在当前项目目录内，不影响其他项目</p>
+          </div>
+
+          <div className="settings-canvas-card">
+            <div className="settings-canvas-card__head">
+              <div className="text-xs text-[var(--wb-ink-2)]" data-testid="project-canvas-dreamina-bound">
+                <span>当前画布：</span>
+                <strong className="text-[var(--wb-ink)]">
+                  {canvasState?.canvas
+                    ? formatCanvasLabel(canvasState.canvas.title, canvasState.canvas.projectId)
+                    : "未绑定"}
+                </strong>
+              </div>
+              <div className="flex items-center gap-2">
+                {canvasState?.canvas?.webUrl && (
+                  <button
+                    type="button"
+                    className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                    data-testid="project-canvas-dreamina-open"
+                    onClick={(event) => {
+                      externalReturnFocusRef.current = event.currentTarget;
+                      setPendingExternalUrl(canvasState.canvas?.webUrl ?? null);
+                    }}
+                  >
+                    <ExternalLink aria-hidden size={13} />
+                    <span>打开画布</span>
+                  </button>
+                )}
+                {projectRoot && (
+                  <button
+                    type="button"
+                    className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                    disabled={canvasBusy}
+                    data-testid="project-canvas-dreamina-refresh"
+                    onClick={() => void loadDreaminaCanvas()}
+                  >
+                    <RefreshCw aria-hidden size={13} />
+                    <span>刷新</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {!projectRoot ? (
+              <p className="text-xs text-[var(--wb-ink-2)]">打开项目后可绑定即梦画布。</p>
+            ) : (
+              <>
+                <div className="settings-canvas-card__row">
+                  <input
+                    type="text"
+                    placeholder="新画布名称（可选）"
+                    value={newCanvasTitle}
+                    disabled={isReadOnly || canvasBusy}
+                    data-testid="project-canvas-dreamina-new-title"
+                    onChange={(event) => setNewCanvasTitle(event.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="settings-btn settings-btn--primary inline-flex items-center gap-1.5"
+                    disabled={isReadOnly || canvasBusy}
+                    data-testid="project-canvas-dreamina-create"
+                    onClick={() => void handleCreateCanvas()}
+                  >
+                    <Plus aria-hidden size={13} />
+                    <span>新建画布</span>
+                  </button>
+                </div>
+
+                {canvasState?.items && canvasState.items.length > 0 && (
+                  <div className="settings-canvas-card__row">
+                    <select
+                      aria-label="选择已有即梦画布"
+                      value={selectedExistingCanvasId}
+                      disabled={isReadOnly || canvasBusy}
+                      data-testid="project-canvas-dreamina-select"
+                      onChange={(event) => setSelectedExistingCanvasId(event.target.value)}
+                    >
+                      {canvasState.items.map((item) => (
+                        <option key={item.projectId} value={item.projectId}>
+                          {formatCanvasLabel(item.title, item.projectId)}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="settings-btn inline-flex items-center gap-1.5"
+                      disabled={isReadOnly || canvasBusy || !selectedExistingCanvasId}
+                      data-testid="project-canvas-dreamina-bind"
+                      onClick={() => void handleBindExistingCanvas()}
+                    >
+                      <span>切换绑定</span>
+                    </button>
+                  </div>
+                )}
+
+                {canvasFeedback && (
+                  <p
+                    className="gen-ext-feedback"
+                    data-tone={canvasFeedback.tone}
+                    role={canvasFeedback.tone === "danger" ? "alert" : "status"}
+                    data-testid="project-canvas-dreamina-feedback"
+                  >
+                    {canvasFeedback.text}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+
+          <ExternalLinkConfirmDialog
+            url={pendingExternalUrl}
+            onClose={() => setPendingExternalUrl(null)}
+            returnFocusRef={externalReturnFocusRef}
+            dialogTestId="project-canvas-external-link-dialog"
+            testIdPrefix="project-canvas-external"
+          />
+        </section>
+      )}
+
+      {ext.provider === "libtv" && (
+        <section className="settings-group" aria-labelledby="project-canvas-libtv-title" data-testid="project-canvas-libtv-section">
+          <div className="settings-group__head">
+            <h2 id="project-canvas-libtv-title" className="settings-group__title">
+              <KeyRound aria-hidden size={14} />
+              <span>LibTV 画布 ID</span>
+            </h2>
+            <p className="settings-group__desc">指定 LibTV 生成任务使用的画布；留空则使用账号默认画布</p>
+          </div>
+          <div className="settings-canvas-card">
+            <label className="settings-field">
+              <span>画布 ID</span>
+              <input
+                type="text"
+                spellCheck={false}
+                autoComplete="off"
+                placeholder="留空使用默认"
+                value={libtvCanvasIdInput}
+                disabled={isReadOnly || libtvSaving}
+                data-testid="project-canvas-libtv-id"
+                onChange={(event) => {
+                  setLibtvCanvasIdInput(event.target.value);
+                  setLibtvFeedback(null);
+                }}
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="settings-btn settings-btn--primary"
+                disabled={isReadOnly || libtvSaving}
+                data-testid="project-canvas-libtv-save"
+                onClick={() => void handleSaveLibTvCanvasId()}
+              >
+                {libtvSaving ? "保存中…" : "保存画布 ID"}
+              </button>
+              <button
+                type="button"
+                className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                data-testid="project-canvas-goto-settings"
+                onClick={onOpenAppSettings}
+              >
+                <Settings aria-hidden size={13} />
+                <span>管理账号与凭据</span>
+              </button>
+            </div>
+            {libtvFeedback && (
+              <p
+                className="gen-ext-feedback"
+                data-tone={libtvFeedback.tone}
+                role={libtvFeedback.tone === "danger" ? "alert" : "status"}
+                data-testid="project-canvas-libtv-feedback"
+              >
+                {libtvFeedback.text}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
 
 const ASPECT_RATIO_OPTIONS = ["16:9", "9:16", "21:9", "1:1", "4:3", "3:4"] as const;
 const FPS_OPTIONS = [24, 25, 30, 60] as const;
@@ -121,9 +635,13 @@ function isConfigDraftDirty(config: ProjectConfigView | null, draft: ConfigDraft
 export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectConfigModalProps) {
   const writeMode = useWriteMode();
   const isReadOnly = writeMode === "readonly";
-  const [tab, setTab] = useState<ProjectConfigTabId>(initialTab);
+  const initialNormalized = normalizeProjectConfigTab(initialTab);
+  const [tab, setTab] = useState<ProjectConfigTabId>(initialNormalized.tab);
+  const [focusRulesSection, setFocusRulesSection] = useState<RulesSectionId | null>(initialNormalized.section);
   useEffect(() => {
-    setTab(initialTab);
+    const normalized = normalizeProjectConfigTab(initialTab);
+    setTab(normalized.tab);
+    setFocusRulesSection(normalized.section);
     setPendingResetScope(null);
   }, [initialTab]);
   const [config, setConfig] = useState<ProjectConfigView | null>(null);
@@ -360,14 +878,12 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
         </header>
 
         {isReadOnly && (
-          <div
-            role="status"
-            data-testid="project-config-readonly-banner"
-            className="mx-4 mt-3 flex items-center gap-2 rounded-md border border-[var(--wb-warn)]/40 bg-[var(--wb-warn)]/12 px-3 py-1.5 text-xs text-[var(--wb-warn)]"
-          >
-            <Lock aria-hidden size={13} />
-            <span>只读模式：仅可查看，不可修改项目配置</span>
-          </div>
+          <ReadonlyBanner
+            canExport={false}
+            testId="project-config-readonly-banner"
+            className="mx-4 mt-3"
+            message="当前为只读模式，仅可查看，不可修改项目配置或绑定画布。"
+          />
         )}
 
         {loading && (
@@ -417,8 +933,8 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                     </button>
                   );
                 })}
-                <div className="mt-auto pt-3 border-t border-[var(--wb-hairline)] text-[11px] text-[var(--wb-ink-2)] px-2">
-                  <span>价目 {config.pricingUpdatedAt}</span>
+                <div className="settings-nav__meta" data-testid="project-config-pricing-updated">
+                  <span>{`模型价格参考更新于 ${config.pricingUpdatedAt}`}</span>
                 </div>
               </nav>
 
@@ -426,95 +942,116 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                 {tab === "specs" && (
                   <fieldset
                     disabled={isReadOnly || mutating}
-                    className="settings-stack m-0 min-w-0 space-y-4 border-0 p-0"
+                    className="settings-groups m-0 min-w-0 border-0 p-0"
                     data-testid="project-config-pane-specs"
                   >
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <label className="settings-field">
-                        <span>画面比例</span>
-                        <select
-                          value={draft.aspectRatio}
-                          data-testid="project-config-aspect-ratio"
-                          onChange={(event) => updateDraft({ aspectRatio: event.target.value })}
-                        >
-                          {aspectOptions.map((ratio) => (
-                            <option key={ratio} value={ratio}>{ratio}</option>
-                          ))}
-                        </select>
-                      </label>
+                    <section className="settings-group" aria-labelledby="pc-group-frame-title">
+                      <div className="settings-group__head">
+                        <h2 id="pc-group-frame-title" className="settings-group__title">画面规格</h2>
+                        <p className="settings-group__desc">决定成片画幅比例与剪辑时间线帧率</p>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <label className="settings-field">
+                          <span>画面比例</span>
+                          <select
+                            value={draft.aspectRatio}
+                            data-testid="project-config-aspect-ratio"
+                            onChange={(event) => updateDraft({ aspectRatio: event.target.value })}
+                          >
+                            {aspectOptions.map((ratio) => (
+                              <option key={ratio} value={ratio}>{ratio}</option>
+                            ))}
+                          </select>
+                        </label>
 
-                      <label className="settings-field">
-                        <span>时间线帧率</span>
-                        <select
-                          value={String(draft.fps)}
-                          data-testid="project-config-fps"
-                          onChange={(event) => updateDraft({ fps: Number(event.target.value) })}
-                        >
-                          {fpsOptions.map((fps) => (
-                            <option key={fps} value={String(fps)}>{fps} fps</option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <label className="settings-field">
-                        <span>流程模式</span>
-                        <select
-                          value={draft.workflowProfile}
-                          data-testid="project-config-workflow-profile"
-                          onChange={(event) =>
-                            updateDraft({ workflowProfile: event.target.value === "agile" ? "agile" : "standard" })
-                          }
-                        >
-                          <option value="standard">标准模式</option>
-                          <option value="agile">敏捷模式</option>
-                        </select>
-                      </label>
-
-                      <label className="settings-field">
-                        <span>关键帧策略</span>
-                        <select
-                          value={draft.keyframeMode}
-                          data-testid="project-config-keyframe-mode"
-                          onChange={(event) => {
-                            const val = event.target.value;
-                            updateDraft({
-                              keyframeMode: val === "skip" || val === "all" ? val : "on_demand",
-                            });
-                          }}
-                        >
-                          <option value="on_demand">按需关键帧</option>
-                          <option value="skip">跳过关键帧</option>
-                          <option value="all">逐镜关键帧</option>
-                        </select>
-                      </label>
-                    </div>
-
-                    <div className="pt-3 border-t border-[var(--wb-hairline)] space-y-2.5">
-                      <label className="settings-enable__switch">
-                        <input
-                          type="checkbox"
-                          checked={draft.researchStepEnabled}
-                          data-testid="project-config-research-step"
-                          onChange={(event) => updateDraft({ researchStepEnabled: event.target.checked })}
-                        />
-                        <span>启用第 0 步前期研究</span>
-                      </label>
-                      <div className="project-config-roughcut-card pt-2 border-t border-[var(--wb-hairline)]">
-                        <label className="settings-enable__switch">
-                          <input
-                            type="checkbox"
-                            checked={draft.roughCutEnabled}
-                            data-testid="project-config-rough-cut-toggle"
-                            onChange={(event) => updateDraft({ roughCutEnabled: event.target.checked })}
-                          />
-                          <span>内置粗剪</span>
+                        <label className="settings-field">
+                          <span>时间线帧率</span>
+                          <select
+                            value={String(draft.fps)}
+                            data-testid="project-config-fps"
+                            onChange={(event) => updateDraft({ fps: Number(event.target.value) })}
+                          >
+                            {fpsOptions.map((fps) => (
+                              <option key={fps} value={String(fps)}>{fps} fps</option>
+                            ))}
+                          </select>
                         </label>
                       </div>
-                    </div>
+                    </section>
 
-                    <div className="space-y-3 pt-3 border-t border-[var(--wb-hairline)]">
+                    <section className="settings-group" aria-labelledby="pc-group-flow-title">
+                      <div className="settings-group__head">
+                        <h2 id="pc-group-flow-title" className="settings-group__title">流程选项</h2>
+                        <p className="settings-group__desc">控制本项目推进节奏与可选环节</p>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <label className="settings-field">
+                          <span>流程模式</span>
+                          <select
+                            value={draft.workflowProfile}
+                            data-testid="project-config-workflow-profile"
+                            onChange={(event) =>
+                              updateDraft({ workflowProfile: event.target.value === "agile" ? "agile" : "standard" })
+                            }
+                          >
+                            <option value="standard">标准模式</option>
+                            <option value="agile">敏捷模式</option>
+                          </select>
+                        </label>
+
+                        <label className="settings-field">
+                          <span>关键帧策略</span>
+                          <select
+                            value={draft.keyframeMode}
+                            data-testid="project-config-keyframe-mode"
+                            onChange={(event) => {
+                              const val = event.target.value;
+                              updateDraft({
+                                keyframeMode: val === "skip" || val === "all" ? val : "on_demand",
+                              });
+                            }}
+                          >
+                            <option value="on_demand">按需出图</option>
+                            <option value="skip">跳过直出</option>
+                            <option value="all">逐镜关键帧</option>
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="settings-switch-row">
+                          <label className="settings-enable__switch">
+                            <input
+                              type="checkbox"
+                              checked={draft.researchStepEnabled}
+                              data-testid="project-config-research-step"
+                              onChange={(event) => updateDraft({ researchStepEnabled: event.target.checked })}
+                            />
+                            <span>启用第 0 步前期研究</span>
+                          </label>
+                          <p className="settings-field__hint">在策划前先整理参考资料与创作简报</p>
+                        </div>
+
+                        <div className="project-config-roughcut-card settings-switch-row">
+                          <label className="settings-enable__switch">
+                            <input
+                              type="checkbox"
+                              checked={draft.roughCutEnabled}
+                              data-testid="project-config-rough-cut-toggle"
+                              onChange={(event) => updateDraft({ roughCutEnabled: event.target.checked })}
+                            />
+                            <span>内置粗剪</span>
+                          </label>
+                          <p className="settings-field__hint">在第 6 步直接预览拼接、音轨与字幕</p>
+                        </div>
+                      </div>
+                    </section>
+
+                    <section className="settings-group" aria-labelledby="pc-group-models-title">
+                      <div className="settings-group__head">
+                        <h2 id="pc-group-models-title" className="settings-group__title">默认模型</h2>
+                        <p className="settings-group__desc">未单独改写的镜头将默认使用以下模型</p>
+                      </div>
                       <label className="settings-field">
                         <span>默认生图模型</span>
                         <select
@@ -561,7 +1098,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                         </p>
                       )}
 
-                      <div className="pt-2 border-t border-[var(--wb-hairline)]">
+                      <div className="settings-switch-row">
                         <label className="settings-enable__switch">
                           <input
                             type="checkbox"
@@ -574,232 +1111,264 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
                             {modelOverrideTotal > 0 ? `（生图 ${imageModelOverrides} · 生视频 ${videoModelOverrides}）` : ""}
                           </span>
                         </label>
+                        <p className="settings-field__hint">勾选后将把已单独改过模型的镜头一并统一为上方默认模型</p>
                       </div>
-                    </div>
+                    </section>
                   </fieldset>
                 )}
 
-                {tab === "style" && (
+                {tab === "rules" && (
                   <fieldset
                     disabled={isReadOnly || mutating}
-                    className="settings-stack m-0 min-w-0 space-y-4 border-0 p-0"
-                    data-testid="project-config-pane-style"
+                    className="settings-groups m-0 min-w-0 border-0 p-0"
+                    data-testid="project-config-pane-rules"
+                    data-focus-section={focusRulesSection ?? undefined}
                   >
-                    <div className="settings-choices" role="radiogroup" aria-label="风格参考策略">
-                      <label
-                        className="settings-choice"
-                        data-checked={draft.styleMode === "text" ? "true" : "false"}
-                      >
-                        <input
-                          type="radio"
-                          name="project-style-mode"
-                          value="text"
-                          checked={draft.styleMode === "text"}
-                          data-testid="project-config-style-text"
-                          onChange={() => updateDraft({ styleMode: "text" })}
-                        />
-                        <span className="settings-choice__text">
-                          <span className="settings-choice__title">纯文字</span>
-                          <span className="settings-choice__detail">只用文字描述画风</span>
-                        </span>
-                      </label>
-                      <label
-                        className="settings-choice"
-                        data-checked={draft.styleMode === "reference" ? "true" : "false"}
-                      >
-                        <input
-                          type="radio"
-                          name="project-style-mode"
-                          value="reference"
-                          checked={draft.styleMode === "reference"}
-                          data-testid="project-config-style-reference"
-                          onChange={() => updateDraft({ styleMode: "reference" })}
-                        />
-                        <span className="settings-choice__text">
-                          <span className="settings-choice__title">附带参考图</span>
-                          <span className="settings-choice__detail">每镜默认附带风格参考图</span>
-                        </span>
-                      </label>
-                    </div>
-
-                    <div className="pt-3 border-t border-[var(--wb-hairline)]">
-                      <label className="settings-enable__switch">
-                        <input
-                          type="checkbox"
-                          checked={draft.turnaroundKeepWhiteBg}
-                          data-testid="project-config-turnaround-white-bg"
-                          onChange={(event) => updateDraft({ turnaroundKeepWhiteBg: event.target.checked })}
-                        />
-                        <span>三视图保留纯白底</span>
-                      </label>
-                    </div>
-                  </fieldset>
-                )}
-
-                {tab === "image" && (
-                  <fieldset
-                    disabled={isReadOnly || mutating}
-                    className="settings-stack m-0 min-w-0 space-y-4 border-0 p-0"
-                    data-testid="project-config-pane-image"
-                  >
-                    <label className="settings-field">
-                      <span>默认图片避免词</span>
-                      <textarea
-                        rows={4}
-                        value={draft.imageAvoidWords}
-                        placeholder="水印、文字、畸形手指、低画质"
-                        data-testid="project-config-image-avoid"
-                        className="field-textarea w-full text-sm"
-                        onChange={(event) => updateDraft({ imageAvoidWords: event.target.value })}
-                      />
-                    </label>
-
-                    <div
-                      className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--wb-hairline)]"
-                      data-testid="project-config-image-overrides-bar"
+                    <section
+                      id="project-config-section-style"
+                      className="settings-group"
+                      aria-labelledby="pc-group-style-title"
+                      data-testid="project-config-section-style"
                     >
-                      <span className="text-xs text-[var(--wb-ink)]" data-testid="project-config-image-override-count">
-                        {imageAvoidOverrides}/{totalShots} 镜已改写
-                      </span>
-                      {pendingResetScope === "image-avoid" ? (
-                        <div className="flex items-center gap-2" data-testid="project-config-reset-image-confirm-box">
-                          <button
-                            type="button"
-                            className="settings-btn settings-btn--ghost inline-flex items-center gap-1"
-                            disabled={isReadOnly || mutating}
-                            data-testid="project-config-reset-image-cancel"
-                            onClick={() => setPendingResetScope(null)}
-                          >
-                            取消
-                          </button>
-                          <button
-                            type="button"
-                            className="settings-btn inline-flex items-center gap-1"
-                            disabled={isReadOnly || mutating}
-                            data-testid="project-config-reset-image-confirm"
-                            onClick={() => void handleConfirmReset("image-avoid")}
-                          >
-                            <Check aria-hidden size={13} />
-                            <span>{resetBusy ? "重置中…" : "确认重置"}</span>
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-                          disabled={isReadOnly || mutating || imageAvoidOverrides === 0}
-                          data-testid="project-config-reset-image-avoid"
-                          onClick={() => setPendingResetScope("image-avoid")}
+                      <div className="settings-group__head">
+                        <h2 id="pc-group-style-title" className="settings-group__title">风格策略</h2>
+                        <p className="settings-group__desc">控制全局画风如何传入每一镜生成提示词</p>
+                      </div>
+                      <div className="settings-choices settings-choices--row" role="radiogroup" aria-label="风格参考策略">
+                        <label
+                          className="settings-choice settings-choice--compact"
+                          data-checked={draft.styleMode === "text" ? "true" : "false"}
                         >
-                          <RotateCcw aria-hidden size={13} />
-                          <span>重置改写</span>
-                        </button>
-                      )}
-                    </div>
-                  </fieldset>
-                )}
+                          <input
+                            type="radio"
+                            name="project-style-mode"
+                            value="text"
+                            checked={draft.styleMode === "text"}
+                            data-testid="project-config-style-text"
+                            onChange={() => updateDraft({ styleMode: "text" })}
+                          />
+                          <span className="settings-choice__text">
+                            <span className="settings-choice__title">纯文字</span>
+                            <span className="settings-choice__detail">只用文字描述画风</span>
+                          </span>
+                        </label>
+                        <label
+                          className="settings-choice settings-choice--compact"
+                          data-checked={draft.styleMode === "reference" ? "true" : "false"}
+                        >
+                          <input
+                            type="radio"
+                            name="project-style-mode"
+                            value="reference"
+                            checked={draft.styleMode === "reference"}
+                            data-testid="project-config-style-reference"
+                            onChange={() => updateDraft({ styleMode: "reference" })}
+                          />
+                          <span className="settings-choice__text">
+                            <span className="settings-choice__title">附带参考图</span>
+                            <span className="settings-choice__detail">每镜默认附带风格参考图</span>
+                          </span>
+                        </label>
+                      </div>
 
-                {tab === "video" && (
-                  <fieldset
-                    disabled={isReadOnly || mutating}
-                    className="settings-stack m-0 min-w-0 space-y-4 border-0 p-0"
-                    data-testid="project-config-pane-video"
-                  >
-                    <label className="settings-field">
-                      <span>默认风格限制</span>
-                      <textarea
-                        rows={3}
-                        value={draft.videoStyleLimit}
-                        placeholder="写实电影光影，禁止卡通化、闪切"
-                        data-testid="project-config-video-style-limit"
-                        className="field-textarea w-full text-sm"
-                        onChange={(event) => updateDraft({ videoStyleLimit: event.target.value })}
-                      />
-                    </label>
+                      <div className="settings-switch-row">
+                        <label className="settings-enable__switch">
+                          <input
+                            type="checkbox"
+                            checked={draft.turnaroundKeepWhiteBg}
+                            data-testid="project-config-turnaround-white-bg"
+                            onChange={(event) => updateDraft({ turnaroundKeepWhiteBg: event.target.checked })}
+                          />
+                          <span>三视图保留纯白底</span>
+                        </label>
+                        <p className="settings-field__hint">生成角色与道具三视图时保持白底，方便后续镜次复用</p>
+                      </div>
+                    </section>
 
-                    <div className="space-y-2 pt-3 border-t border-[var(--wb-hairline)]">
-                      <label className="settings-enable__switch">
-                        <input
-                          type="checkbox"
-                          checked={draft.videoNoMusic}
-                          data-testid="project-config-video-no-music"
-                          onChange={(event) => updateDraft({ videoNoMusic: event.target.checked })}
-                        />
-                        <span>无配乐</span>
-                      </label>
-                      <label className="settings-enable__switch">
-                        <input
-                          type="checkbox"
-                          checked={draft.videoNoSubtitle}
-                          data-testid="project-config-video-no-subtitle"
-                          onChange={(event) => updateDraft({ videoNoSubtitle: event.target.checked })}
-                        />
-                        <span>无字幕</span>
-                      </label>
-                      <label className="settings-enable__switch">
-                        <input
-                          type="checkbox"
-                          checked={draft.videoKeepAmbient}
-                          data-testid="project-config-video-keep-ambient"
-                          onChange={(event) => updateDraft({ videoKeepAmbient: event.target.checked })}
-                        />
-                        <span>保留环境声</span>
-                      </label>
-                      <label className="settings-enable__switch">
-                        <input
-                          type="checkbox"
-                          checked={draft.videoIncludeSegDuration}
-                          data-testid="project-config-video-seg-duration"
-                          onChange={(event) => updateDraft({ videoIncludeSegDuration: event.target.checked })}
-                        />
-                        <span>附带分段时长</span>
-                      </label>
-                    </div>
-
-                    <div
-                      className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--wb-hairline)]"
-                      data-testid="project-config-video-overrides-bar"
+                    <section
+                      id="project-config-section-image"
+                      className="settings-group"
+                      aria-labelledby="pc-group-image-title"
+                      data-testid="project-config-section-image"
                     >
-                      <span className="text-xs text-[var(--wb-ink)]" data-testid="project-config-video-override-count">
-                        {videoStyleOverrides}/{totalShots} 镜已改写
-                      </span>
-                      {pendingResetScope === "video-style" ? (
-                        <div className="flex items-center gap-2" data-testid="project-config-reset-video-confirm-box">
+                      <div className="settings-group__head">
+                        <h2 id="pc-group-image-title" className="settings-group__title">图片规则</h2>
+                        <p className="settings-group__desc">默认拼进生图提示词的避免内容</p>
+                      </div>
+                      <label className="settings-field">
+                        <span>默认图片避免词</span>
+                        <textarea
+                          rows={3}
+                          value={draft.imageAvoidWords}
+                          placeholder="水印、文字、畸形手指、低画质"
+                          data-testid="project-config-image-avoid"
+                          className="field-textarea w-full text-sm"
+                          onChange={(event) => updateDraft({ imageAvoidWords: event.target.value })}
+                        />
+                      </label>
+
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-2"
+                        data-testid="project-config-image-overrides-bar"
+                      >
+                        <span className="text-xs text-[var(--wb-ink)]" data-testid="project-config-image-override-count">
+                          {imageAvoidOverrides}/{totalShots} 镜已改写
+                        </span>
+                        {pendingResetScope === "image-avoid" ? (
+                          <div className="flex items-center gap-2" data-testid="project-config-reset-image-confirm-box">
+                            <button
+                              type="button"
+                              className="settings-btn settings-btn--ghost inline-flex items-center gap-1"
+                              disabled={isReadOnly || mutating}
+                              data-testid="project-config-reset-image-cancel"
+                              onClick={() => setPendingResetScope(null)}
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              className="settings-btn inline-flex items-center gap-1"
+                              disabled={isReadOnly || mutating}
+                              data-testid="project-config-reset-image-confirm"
+                              onClick={() => void handleConfirmReset("image-avoid")}
+                            >
+                              <Check aria-hidden size={13} />
+                              <span>{resetBusy ? "重置中…" : "确认重置"}</span>
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            className="settings-btn settings-btn--ghost inline-flex items-center gap-1"
-                            disabled={isReadOnly || mutating}
-                            data-testid="project-config-reset-video-cancel"
-                            onClick={() => setPendingResetScope(null)}
+                            className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                            disabled={isReadOnly || mutating || imageAvoidOverrides === 0}
+                            data-testid="project-config-reset-image-avoid"
+                            onClick={() => setPendingResetScope("image-avoid")}
                           >
-                            取消
+                            <RotateCcw aria-hidden size={13} />
+                            <span>重置改写</span>
                           </button>
+                        )}
+                      </div>
+                    </section>
+
+                    <section
+                      id="project-config-section-video"
+                      className="settings-group"
+                      aria-labelledby="pc-group-video-title"
+                      data-testid="project-config-section-video"
+                    >
+                      <div className="settings-group__head">
+                        <h2 id="pc-group-video-title" className="settings-group__title">视频规则</h2>
+                        <p className="settings-group__desc">控制默认视频提示词限制与附带指令</p>
+                      </div>
+                      <label className="settings-field">
+                        <span>默认风格限制</span>
+                        <textarea
+                          rows={3}
+                          value={draft.videoStyleLimit}
+                          placeholder="写实电影光影，禁止卡通化、闪切"
+                          data-testid="project-config-video-style-limit"
+                          className="field-textarea w-full text-sm"
+                          onChange={(event) => updateDraft({ videoStyleLimit: event.target.value })}
+                        />
+                      </label>
+
+                      <p className="settings-rules-hint" data-testid="project-config-video-prompt-only-hint">
+                        以下开关写进视频生成提示词，不改后期剪辑
+                      </p>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <label className="settings-enable__switch">
+                          <input
+                            type="checkbox"
+                            checked={draft.videoNoMusic}
+                            data-testid="project-config-video-no-music"
+                            onChange={(event) => updateDraft({ videoNoMusic: event.target.checked })}
+                          />
+                          <span>无配乐</span>
+                        </label>
+                        <label className="settings-enable__switch">
+                          <input
+                            type="checkbox"
+                            checked={draft.videoNoSubtitle}
+                            data-testid="project-config-video-no-subtitle"
+                            onChange={(event) => updateDraft({ videoNoSubtitle: event.target.checked })}
+                          />
+                          <span>无字幕</span>
+                        </label>
+                        <label className="settings-enable__switch">
+                          <input
+                            type="checkbox"
+                            checked={draft.videoKeepAmbient}
+                            data-testid="project-config-video-keep-ambient"
+                            onChange={(event) => updateDraft({ videoKeepAmbient: event.target.checked })}
+                          />
+                          <span>保留环境声</span>
+                        </label>
+                        <label className="settings-enable__switch">
+                          <input
+                            type="checkbox"
+                            checked={draft.videoIncludeSegDuration}
+                            data-testid="project-config-video-seg-duration"
+                            onChange={(event) => updateDraft({ videoIncludeSegDuration: event.target.checked })}
+                          />
+                          <span>附带分段时长</span>
+                        </label>
+                      </div>
+
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-2"
+                        data-testid="project-config-video-overrides-bar"
+                      >
+                        <span className="text-xs text-[var(--wb-ink)]" data-testid="project-config-video-override-count">
+                          {videoStyleOverrides}/{totalShots} 镜已改写
+                        </span>
+                        {pendingResetScope === "video-style" ? (
+                          <div className="flex items-center gap-2" data-testid="project-config-reset-video-confirm-box">
+                            <button
+                              type="button"
+                              className="settings-btn settings-btn--ghost inline-flex items-center gap-1"
+                              disabled={isReadOnly || mutating}
+                              data-testid="project-config-reset-video-cancel"
+                              onClick={() => setPendingResetScope(null)}
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              className="settings-btn inline-flex items-center gap-1"
+                              disabled={isReadOnly || mutating}
+                              data-testid="project-config-reset-video-confirm"
+                              onClick={() => void handleConfirmReset("video-style")}
+                            >
+                              <Check aria-hidden size={13} />
+                              <span>{resetBusy ? "重置中…" : "确认重置"}</span>
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            className="settings-btn inline-flex items-center gap-1"
-                            disabled={isReadOnly || mutating}
-                            data-testid="project-config-reset-video-confirm"
-                            onClick={() => void handleConfirmReset("video-style")}
+                            className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                            disabled={isReadOnly || mutating || videoStyleOverrides === 0}
+                            data-testid="project-config-reset-video-style"
+                            onClick={() => setPendingResetScope("video-style")}
                           >
-                            <Check aria-hidden size={13} />
-                            <span>{resetBusy ? "重置中…" : "确认重置"}</span>
+                            <RotateCcw aria-hidden size={13} />
+                            <span>重置改写</span>
                           </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-                          disabled={isReadOnly || mutating || videoStyleOverrides === 0}
-                          data-testid="project-config-reset-video-style"
-                          onClick={() => setPendingResetScope("video-style")}
-                        >
-                          <RotateCcw aria-hidden size={13} />
-                          <span>重置改写</span>
-                        </button>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    </section>
                   </fieldset>
                 )}
+
+                {tab === "canvas" && (
+                  <ProjectCanvasBindingPane
+                    isReadOnly={isReadOnly}
+                    onOpenAppSettings={() => navigate("app-settings", {}, { skipGuards: true })}
+                  />
+                )}
+
                 {tab === "collab" && (
                   <CollabCenterPane
                     isReadOnly={isReadOnly}
@@ -814,7 +1383,7 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
               </div>
             </div>
 
-            {error !== null && tab !== "collab" && (
+            {error !== null && (
               <p className="settings-error" role="alert" data-testid="project-config-error">
                 {error}
               </p>
@@ -822,53 +1391,55 @@ export function ProjectConfigModal({ onClose, initialTab = "specs" }: ProjectCon
 
             <footer className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--wb-hairline)] px-4 py-3">
               <div className="min-h-[1.25rem] text-xs">
-                {tab !== "collab" && error === null && notice !== null && (
+                {error === null && notice !== null ? (
                   <span className="text-[var(--wb-diff-added)]" role="status" data-testid="project-config-notice">
                     {notice}
                   </span>
-                )}
-                {tab === "collab" && hasUnsavedDraft && (
-                  <span className="text-[var(--wb-warn)]" role="status" data-testid="project-config-collab-unsaved-hint">
-                    其他页签有未保存修改，关闭弹窗将会丢弃
+                ) : hasUnsavedDraft ? (
+                  <span className="text-[var(--wb-warn)]" role="status" data-testid="project-config-unsaved-hint">
+                    有未保存的改动
                   </span>
-                )}
+                ) : null}
               </div>
-              {tab === "collab" ? (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    className="settings-btn inline-flex items-center gap-1.5"
-                    disabled={mutating}
-                    onClick={handleRequestClose}
-                    data-testid="project-config-collab-close"
-                  >
-                    <X aria-hidden size={14} />
-                    <span>关闭</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2">
+                {!isReadOnly && hasUnsavedDraft && (
                   <button
                     type="button"
                     className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
                     disabled={mutating}
-                    onClick={handleRequestClose}
-                    data-testid="project-config-cancel"
+                    onClick={() => {
+                      if (!config) return;
+                      setDraft(draftFromConfig(config));
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    data-testid="project-config-discard"
                   >
-                    取消
+                    <RotateCcw aria-hidden size={13} />
+                    <span>放弃改动</span>
                   </button>
-                  <button
-                    type="button"
-                    className="settings-btn settings-btn--primary inline-flex items-center gap-1.5"
-                    disabled={isReadOnly || mutating}
-                    onClick={() => void handleSave()}
-                    data-testid="project-config-save"
-                  >
-                    <Save aria-hidden size={14} />
-                    <span>{saving ? "保存中…" : "保存"}</span>
-                  </button>
-                </div>
-              )}
+                )}
+                <button
+                  type="button"
+                  className={hasUnsavedDraft && !isReadOnly ? "settings-btn settings-btn--primary inline-flex items-center gap-1.5" : "settings-btn inline-flex items-center gap-1.5"}
+                  disabled={isReadOnly || mutating || !hasUnsavedDraft}
+                  onClick={() => void handleSave()}
+                  data-testid="project-config-save"
+                >
+                  <Save aria-hidden size={14} />
+                  <span>{saving ? "保存中…" : "保存改动"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                  disabled={mutating}
+                  onClick={handleRequestClose}
+                  data-testid="project-config-footer-close"
+                >
+                  <X aria-hidden size={14} />
+                  <span>关闭</span>
+                </button>
+              </div>
             </footer>
           </>
         )}

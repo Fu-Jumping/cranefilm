@@ -161,9 +161,8 @@ describe("CraneFilm Desktop Multilingual UI (EN/ZH baseline + 6-locale resolutio
 
     // Open Settings via sidebar and switch to English
     fireEvent.click(screen.getByTestId("sidebar-settings"));
-    const localeGroup = await screen.findByTestId("settings-locale-mode");
-    const enRadio = within(localeGroup).getByRole("radio", { name: /English/u });
-    fireEvent.click(enRadio);
+    const localeSelect = await screen.findByTestId("settings-locale-mode");
+    fireEvent.change(localeSelect, { target: { value: "en" } });
 
     await waitFor(() => expect(document.documentElement.lang).toBe("en"));
     await waitFor(() => expect(savedPayloads.some((p) => p.localeMode === "en")).toBe(true));

@@ -952,19 +952,8 @@ describe("V6 Goal Audit Round 2 R2-C 专项回归", () => {
 
     expect(await screen.findByTestId("settings-dreamina-readonly-notice")).toBeInTheDocument();
     expect(screen.getByTestId("settings-dreamina-login")).toBeDisabled();
-    expect(screen.getByTestId("settings-dreamina-create-canvas")).toBeDisabled();
-    expect(screen.getByTestId("settings-dreamina-bind-canvas")).toBeDisabled();
-
-    // 确认画布选项：唯一标题「雨巷主画布」不暴露 cvs-unique-1，重名「分镜草稿」才附加区分后缀
-    const selectEl = screen.getByTestId("settings-dreamina-canvas-select") as HTMLSelectElement;
-    const optionTexts = Array.from(selectEl.options).map((o) => o.textContent ?? "");
-    expect(optionTexts).toContain("雨巷主画布");
-    expect(optionTexts.some((t) => t.includes("cvs-unique-1"))).toBe(false);
-    expect(optionTexts.filter((t) => t.startsWith("分镜草稿（")).length).toBe(2);
-
+    expect(screen.getByTestId("settings-dreamina-canvas-moved-hint")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("settings-dreamina-login"));
-    fireEvent.click(screen.getByTestId("settings-dreamina-create-canvas"));
-    fireEvent.click(screen.getByTestId("settings-dreamina-bind-canvas"));
     expect(dreaminaMutations).toHaveLength(0);
   });
 

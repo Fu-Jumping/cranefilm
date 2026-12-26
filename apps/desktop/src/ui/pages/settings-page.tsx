@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   CheckCircle2,
+  ClipboardCopy,
+  Check,
   ExternalLink,
   FileCheck2,
   FolderOpen,
@@ -12,11 +14,9 @@ import {
   Loader2,
   PenLine,
   PlugZap,
-  Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -27,21 +27,19 @@ import { notifyGenerationExtensionChanged } from "../components/extensions/gener
 import { FocusTrapDialog } from "../components/focus-trap-dialog.js";
 import { ExternalLinkConfirmDialog } from "../components/ui/external-link-confirm-dialog.js";
 import { ApiError, desktopClient } from "../lib/api-client.js";
+import { copyTextToClipboard } from "../lib/collab-client.js";
 import { getDesktopBridge } from "../lib/desktop.js";
 import { errorGuidance } from "../lib/error-guidance.js";
 import {
-  bindDreaminaCanvas,
   cancelDreaminaAuth,
   clearLibTvCredentials,
   getDreaminaAuthStatus,
-  getDreaminaCanvasState,
   saveLibTvCredentials,
   startDreaminaAuth,
   testLibTvConnectionApi,
   waitDreaminaAuth,
   type DreaminaAuthStartView,
   type DreaminaAuthStatusView,
-  type DreaminaCanvasStateView,
   type LibTvConnectionTestView,
 } from "../lib/generation-extension-client.js";
 import { getOpenSummary, subscribeOpenSummary } from "../lib/session-store.js";
@@ -106,25 +104,25 @@ const GENERATION_PROVIDERS: ReadonlyArray<{
   },
 ];
 
-/** 设置页第 2 页签「生成扩展」：总开关、3 选 1 平台切换、即梦授权/画布绑定与 LibTV 加密凭据。 */
+/** 设置页第 2 页签「生成扩展」：总开关、3 选 1 平台切换、即梦账号授权与 LibTV 加密凭据（项目级画布绑定已迁回项目配置）。 */
 function GenerationExtensionSettingsPane({
   view,
   isReadOnly,
-  projectName,
   projectRoot,
   onSaveExtension,
   onCapturePersistSeq,
   onAbsorbView,
   onRequestOpenExternal,
+  onGoToProjectCanvas,
 }: {
   view: AppSettingsView;
   isReadOnly: boolean;
-  projectName: string | null;
   projectRoot: string | null;
   onSaveExtension: (patch: GenerationExtensionSettingsSaveInput) => Promise<boolean>;
   onCapturePersistSeq: () => number;
   onAbsorbView: (next: AppSettingsView, startedSeq: number) => void;
   onRequestOpenExternal: (url: string | null | undefined, triggerEl?: HTMLElement | null) => void;
+  onGoToProjectCanvas: () => void;
 }) {
   const ext = view.generationExtension ?? DEFAULT_GENERATION_EXTENSION;
 
@@ -137,14 +135,7 @@ function GenerationExtensionSettingsPane({
   const [dreaminaChallenge, setDreaminaChallenge] = useState<DreaminaAuthStartView | null>(null);
   const [dreaminaMessage, setDreaminaMessage] = useState<{ tone: "info" | "ok" | "warn" | "danger"; text: string } | null>(null);
 
-  const [canvasState, setCanvasState] = useState<DreaminaCanvasStateView | null>(null);
-  const [canvasBusy, setCanvasBusy] = useState(false);
-  const [newCanvasTitle, setNewCanvasTitle] = useState("");
-  const [selectedExistingCanvasId, setSelectedExistingCanvasId] = useState("");
-  const [canvasFeedback, setCanvasFeedback] = useState<{ tone: "info" | "ok" | "warn" | "danger"; text: string } | null>(null);
-
   const [libtvTokenInput, setLibtvTokenInput] = useState("");
-  const [libtvCanvasIdInput, setLibtvCanvasIdInput] = useState(ext.libtvCanvasId ?? "");
   const [libtvAccountUrlInput, setLibtvAccountUrlInput] = useState(ext.libtvAccountBaseUrl);
   const [libtvCanvasUrlInput, setLibtvCanvasUrlInput] = useState(ext.libtvCanvasBaseUrl);
   const [libtvBusy, setLibtvBusy] = useState(false);
@@ -153,15 +144,10 @@ function GenerationExtensionSettingsPane({
   const [libtvTestResult, setLibtvTestResult] = useState<LibTvConnectionTestView | null>(null);
 
   const mountedRef = useRef(true);
-  const projectRootRef = useRef(projectRoot);
-  projectRootRef.current = projectRoot;
-  const prevProjectRootRef = useRef(projectRoot);
   const libtvTestSeqRef = useRef(0);
   const dreaminaWaitSeqRef = useRef(0);
   const dreaminaAuthSeqRef = useRef(0);
-  const dreaminaCanvasSeqRef = useRef(0);
   const dreaminaAuthStartBusyRef = useRef(false);
-  const canvasMutationBusyRef = useRef(false);
   const activeDreaminaDeviceCodeRef = useRef<string | null>(null);
   const cancelActiveDreaminaWait = useCallback(async (clearUi: boolean): Promise<void> => {
     dreaminaWaitSeqRef.current += 1;
@@ -211,7 +197,6 @@ function GenerationExtensionSettingsPane({
   useEffect(() => {
     setDreaminaCliInput(ext.dreaminaCliPath ?? "");
     setDreaminaProfileInput(ext.dreaminaProfile || "default");
-    setLibtvCanvasIdInput(ext.libtvCanvasId ?? "");
     setLibtvAccountUrlInput(ext.libtvAccountBaseUrl);
     setLibtvCanvasUrlInput(ext.libtvCanvasBaseUrl);
   }, [
@@ -219,7 +204,6 @@ function GenerationExtensionSettingsPane({
     ext.dreaminaProfile,
     ext.libtvAccountBaseUrl,
     ext.libtvCanvasBaseUrl,
-    ext.libtvCanvasId,
   ]);
 
   const loadDreaminaAuth = useCallback(async (): Promise<void> => {
@@ -250,56 +234,10 @@ function GenerationExtensionSettingsPane({
     }
   }, []);
 
-  const loadDreaminaCanvas = useCallback(async (): Promise<void> => {
-    const seq = ++dreaminaCanvasSeqRef.current;
-    const startedRoot = projectRootRef.current;
-    if (!startedRoot) {
-      if (mountedRef.current) {
-        setCanvasState(null);
-        setCanvasBusy(false);
-      }
-      return;
-    }
-    setCanvasBusy(true);
-    try {
-      const state = await getDreaminaCanvasState({ includeList: true });
-      if (!mountedRef.current || seq !== dreaminaCanvasSeqRef.current || projectRootRef.current !== startedRoot) return;
-      setCanvasState(state);
-      const list = state.items ?? [];
-      setSelectedExistingCanvasId((prev) => {
-        if (prev && list.some((item) => item.projectId === prev)) return prev;
-        if (state.canvas?.projectId && list.some((item) => item.projectId === state.canvas?.projectId)) {
-          return state.canvas.projectId;
-        }
-        return list[0]?.projectId ?? "";
-      });
-    } catch (cause: unknown) {
-      if (!mountedRef.current || seq !== dreaminaCanvasSeqRef.current || projectRootRef.current !== startedRoot) return;
-      setCanvasFeedback({ tone: "danger", text: `读取即梦画布失败：${toMessage(cause)}` });
-    } finally {
-      if (mountedRef.current && seq === dreaminaCanvasSeqRef.current && projectRootRef.current === startedRoot) setCanvasBusy(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (prevProjectRootRef.current === projectRoot) return;
-    prevProjectRootRef.current = projectRoot;
-    dreaminaCanvasSeqRef.current += 1;
-    canvasMutationBusyRef.current = false;
-    setCanvasState(null);
-    setCanvasFeedback(null);
-    setNewCanvasTitle("");
-    setSelectedExistingCanvasId("");
-    setCanvasBusy(false);
-  }, [projectRoot]);
-
   useEffect(() => {
     if (!ext.enabled || ext.provider !== "dreamina") return;
     void loadDreaminaAuth();
-    if (projectRoot) {
-      void loadDreaminaCanvas();
-    }
-  }, [ext.enabled, ext.provider, projectRoot, loadDreaminaAuth, loadDreaminaCanvas]);
+  }, [ext.enabled, ext.provider, loadDreaminaAuth]);
 
   const handleToggleEnabled = async (nextEnabled: boolean): Promise<void> => {
     if (!nextEnabled) {
@@ -343,7 +281,6 @@ function GenerationExtensionSettingsPane({
   const handleStartDreaminaAuth = async (): Promise<void> => {
     if (isReadOnly || dreaminaAuthStartBusyRef.current) return;
     const seq = ++dreaminaWaitSeqRef.current;
-    const startedRoot = projectRootRef.current;
     dreaminaAuthStartBusyRef.current = true;
     activeDreaminaDeviceCodeRef.current = null;
     setDreaminaAuthFlowBusy(true);
@@ -361,7 +298,6 @@ function GenerationExtensionSettingsPane({
         setDreaminaMessage({ tone: "ok", text: started.message || "即梦已登录" });
         await loadDreaminaAuth();
         if (!mountedRef.current || dreaminaWaitSeqRef.current !== seq) return;
-        if (startedRoot && projectRootRef.current === startedRoot) await loadDreaminaCanvas();
         notifyGenerationExtensionChanged();
         return;
       }
@@ -387,7 +323,6 @@ function GenerationExtensionSettingsPane({
           });
           await loadDreaminaAuth();
           if (!mountedRef.current || dreaminaWaitSeqRef.current !== seq) return;
-          if (startedRoot && projectRootRef.current === startedRoot) await loadDreaminaCanvas();
           notifyGenerationExtensionChanged();
         } else {
           setDreaminaMessage({
@@ -431,68 +366,6 @@ function GenerationExtensionSettingsPane({
     }
   };
 
-  const handleCreateCanvas = async (): Promise<void> => {
-    if (isReadOnly || !projectRootRef.current || canvasMutationBusyRef.current) return;
-    const startedRoot = projectRootRef.current;
-    canvasMutationBusyRef.current = true;
-    setCanvasBusy(true);
-    setCanvasFeedback(null);
-    try {
-      const title = newCanvasTitle.trim() || (projectName ? `${projectName} · 即梦画布` : undefined);
-      const res = await bindDreaminaCanvas({
-        action: "create",
-        ...(title ? { title } : {}),
-      });
-      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
-      setNewCanvasTitle("");
-      setCanvasFeedback({ tone: "ok", text: `已绑定画布「${res.canvas.title}」` });
-      await loadDreaminaCanvas();
-      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
-      notifyGenerationExtensionChanged();
-    } catch (cause: unknown) {
-      if (mountedRef.current && projectRootRef.current === startedRoot) {
-        setCanvasFeedback({ tone: "danger", text: `新建画布失败：${toMessage(cause)}` });
-      }
-    } finally {
-      if (projectRootRef.current === startedRoot) {
-        canvasMutationBusyRef.current = false;
-        if (mountedRef.current) setCanvasBusy(false);
-      }
-    }
-  };
-
-  const handleBindExistingCanvas = async (): Promise<void> => {
-    if (isReadOnly || !projectRootRef.current || canvasMutationBusyRef.current) return;
-    const chosen = (canvasState?.items ?? []).find((item) => item.projectId === selectedExistingCanvasId);
-    if (!chosen) return;
-    const startedRoot = projectRootRef.current;
-    canvasMutationBusyRef.current = true;
-    setCanvasBusy(true);
-    setCanvasFeedback(null);
-    try {
-      const res = await bindDreaminaCanvas({
-        action: "bind",
-        projectId: chosen.projectId,
-        title: chosen.title,
-        webUrl: chosen.webUrl,
-      });
-      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
-      setCanvasFeedback({ tone: "ok", text: `已切换至「${res.canvas.title}」` });
-      await loadDreaminaCanvas();
-      if (!mountedRef.current || projectRootRef.current !== startedRoot) return;
-      notifyGenerationExtensionChanged();
-    } catch (cause: unknown) {
-      if (mountedRef.current && projectRootRef.current === startedRoot) {
-        setCanvasFeedback({ tone: "danger", text: `绑定失败：${toMessage(cause)}` });
-      }
-    } finally {
-      if (projectRootRef.current === startedRoot) {
-        canvasMutationBusyRef.current = false;
-        if (mountedRef.current) setCanvasBusy(false);
-      }
-    }
-  };
-
   const handleSaveLibTvCredentials = async (): Promise<void> => {
     const token = libtvTokenInput.trim();
     if (!token) {
@@ -511,22 +384,19 @@ function GenerationExtensionSettingsPane({
       // 严禁在输入框保留明文密钥
       setLibtvTokenInput("");
       onAbsorbView(saved.view, persistSeq);
-      const trimmedCanvasId = libtvCanvasIdInput.trim();
       const trimmedAccount = libtvAccountUrlInput.trim();
       const trimmedCanvasUrl = libtvCanvasUrlInput.trim();
       const configChanged =
-        (trimmedCanvasId || null) !== (ext.libtvCanvasId ?? null)
-        || trimmedAccount !== ext.libtvAccountBaseUrl
+        trimmedAccount !== ext.libtvAccountBaseUrl
         || trimmedCanvasUrl !== ext.libtvCanvasBaseUrl;
       if (configChanged) {
         const ok = await onSaveExtension({
-          libtvCanvasId: trimmedCanvasId.length > 0 ? trimmedCanvasId : null,
           libtvAccountBaseUrl: trimmedAccount.length > 0 ? trimmedAccount : null,
           libtvCanvasBaseUrl: trimmedCanvasUrl.length > 0 ? trimmedCanvasUrl : null,
         });
         if (!mountedRef.current) return;
         if (!ok) {
-          setLibtvMessage({ tone: "warn", text: "凭据已保存，但扩展地址或画布保存失败，请检查后重试" });
+          setLibtvMessage({ tone: "warn", text: "凭据已保存，但扩展地址保存失败，请检查后重试" });
           return;
         }
       } else {
@@ -546,11 +416,9 @@ function GenerationExtensionSettingsPane({
     setLibtvBusy(true);
     setLibtvMessage(null);
     try {
-      const trimmedCanvasId = libtvCanvasIdInput.trim();
       const trimmedAccount = libtvAccountUrlInput.trim();
       const trimmedCanvasUrl = libtvCanvasUrlInput.trim();
       const ok = await onSaveExtension({
-        libtvCanvasId: trimmedCanvasId.length > 0 ? trimmedCanvasId : null,
         libtvAccountBaseUrl: trimmedAccount.length > 0 ? trimmedAccount : null,
         libtvCanvasBaseUrl: trimmedCanvasUrl.length > 0 ? trimmedCanvasUrl : null,
       });
@@ -592,12 +460,11 @@ function GenerationExtensionSettingsPane({
     setLibtvTestResult(null);
     try {
       const trimmedToken = libtvTokenInput.trim();
-      const trimmedCanvasId = libtvCanvasIdInput.trim();
       const trimmedAccount = libtvAccountUrlInput.trim();
       const trimmedCanvasUrl = libtvCanvasUrlInput.trim();
       const result = await testLibTvConnectionApi({
         platform: "libtv",
-        ...(trimmedCanvasId ? { canvasId: trimmedCanvasId } : {}),
+        ...(ext.libtvCanvasId ? { canvasId: ext.libtvCanvasId } : {}),
         ...(trimmedAccount ? { accountBaseUrl: trimmedAccount } : {}),
         ...(trimmedCanvasUrl ? { canvasBaseUrl: trimmedCanvasUrl } : {}),
         ...(trimmedToken ? { usertoken: trimmedToken } : {}),
@@ -615,18 +482,23 @@ function GenerationExtensionSettingsPane({
     }
   };
 
-  const canvasTitleCounts = new Map<string, number>();
-  for (const item of canvasState?.items ?? []) {
-    const key = item.title.trim() || "未命名画布";
-    canvasTitleCounts.set(key, (canvasTitleCounts.get(key) ?? 0) + 1);
-  }
-  const formatCanvasLabel = (title: string, projectId: string): string => {
-    const cleanTitle = title.trim() || "未命名画布";
-    const hasDuplicate = (canvasTitleCounts.get(cleanTitle) ?? 0) > 1;
-    if (!hasDuplicate) return cleanTitle;
-    const shortId = projectId.length > 6 ? projectId.slice(-6) : projectId;
-    return `${cleanTitle}（#${shortId}）`;
-  };
+  const canvasMovedHint = (testId: string) => (
+    <div className="settings-canvas-moved" data-testid={testId}>
+      <span>项目画布绑定已移至『项目配置 → 画布与生成绑定』</span>
+      {projectRoot ? (
+        <button
+          type="button"
+          className="settings-link-btn"
+          data-testid="settings-goto-project-canvas"
+          onClick={onGoToProjectCanvas}
+        >
+          前往配置
+        </button>
+      ) : (
+        <span className="settings-canvas-moved__note">打开项目后可配置</span>
+      )}
+    </div>
+  );
 
   return (
     <section className="gen-ext-settings" aria-label="生成扩展设置" data-testid="settings-generation-extension">
@@ -741,7 +613,7 @@ function GenerationExtensionSettingsPane({
                   role="status"
                   data-testid="settings-dreamina-readonly-notice"
                 >
-                  只读模式：不可登录授权、新建或绑定即梦画布
+                  只读模式：不可发起即梦账号授权
                 </p>
               )}
 
@@ -858,110 +730,7 @@ function GenerationExtensionSettingsPane({
                 </button>
               </div>
 
-              <div className="gen-ext-canvas-box" data-testid="settings-dreamina-canvas-section">
-                <div className="gen-ext-panel__head">
-                  <span className="gen-ext-panel__title">绑定画布</span>
-                  {projectRoot && (
-                    <button
-                      type="button"
-                      className="gen-ext-icon-btn"
-                      aria-label="刷新画布"
-                      title="刷新画布"
-                      disabled={canvasBusy}
-                      data-testid="settings-dreamina-canvas-refresh"
-                      onClick={() => void loadDreaminaCanvas()}
-                    >
-                      <RefreshCw size={14} aria-hidden />
-                    </button>
-                  )}
-                </div>
-
-                {!projectRoot ? (
-                  <p className="gen-ext-feedback" data-testid="settings-dreamina-canvas-no-project">
-                    打开项目后可绑定画布
-                  </p>
-                ) : (
-                  <>
-                    <div className="gen-ext-canvas-row">
-                      <div className="gen-ext-meta-item flex-1" data-testid="settings-dreamina-bound-canvas">
-                        <span className="gen-ext-meta-item__label">当前画布</span>
-                        <span className="gen-ext-meta-item__value">
-                          {canvasState?.canvas
-                            ? formatCanvasLabel(canvasState.canvas.title, canvasState.canvas.projectId)
-                            : "未绑定"}
-                        </span>
-                      </div>
-                      {canvasState?.canvas?.webUrl && (
-                        <button
-                          type="button"
-                          className="gen-ext-btn gen-ext-btn--ghost"
-                          data-testid="settings-dreamina-open-canvas"
-                          onClick={(event) => onRequestOpenExternal(canvasState.canvas?.webUrl, event.currentTarget)}
-                        >
-                          <ExternalLink size={13} aria-hidden />
-                          <span>打开画布</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="gen-ext-canvas-row">
-                      <input
-                        type="text"
-                        className="gen-ext-input"
-                        placeholder="新画布名称（可选）"
-                        value={newCanvasTitle}
-                        disabled={isReadOnly || canvasBusy}
-                        data-testid="settings-dreamina-new-canvas-title"
-                        onChange={(event) => setNewCanvasTitle(event.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="gen-ext-btn"
-                        disabled={isReadOnly || canvasBusy}
-                        data-testid="settings-dreamina-create-canvas"
-                        onClick={() => void handleCreateCanvas()}
-                      >
-                        <Plus size={13} aria-hidden />
-                        <span>新建画布</span>
-                      </button>
-                    </div>
-
-                    {canvasState?.items && canvasState.items.length > 0 && (
-                      <div className="gen-ext-canvas-row">
-                        <select
-                          className="gen-ext-select"
-                          aria-label="选择已有即梦画布"
-                          value={selectedExistingCanvasId}
-                          disabled={isReadOnly || canvasBusy}
-                          data-testid="settings-dreamina-canvas-select"
-                          onChange={(event) => setSelectedExistingCanvasId(event.target.value)}
-                        >
-                          {canvasState.items.map((item) => (
-                            <option key={item.projectId} value={item.projectId}>
-                              {formatCanvasLabel(item.title, item.projectId)}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          className="gen-ext-btn gen-ext-btn--ghost"
-                          disabled={isReadOnly || canvasBusy || !selectedExistingCanvasId}
-                          data-testid="settings-dreamina-bind-canvas"
-                          onClick={() => void handleBindExistingCanvas()}
-                        >
-                          切换绑定
-                        </button>
-                      </div>
-                    )}
-
-                    {canvasFeedback && (
-                      <p className="gen-ext-feedback" data-tone={canvasFeedback.tone} data-testid="settings-dreamina-canvas-feedback">
-                        {canvasFeedback.text}
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
+              {canvasMovedHint("settings-dreamina-canvas-moved-hint")}
             </div>
           )}
 
@@ -980,38 +749,25 @@ function GenerationExtensionSettingsPane({
                 </span>
               </div>
 
-              <div className="gen-ext-field-grid">
-                <label className="gen-ext-field">
-                  <span>UserToken</span>
-                  <input
-                    type="password"
-                    className="gen-ext-input"
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    placeholder={
-                      ext.libtvCredentialsConfigured
-                        ? "已保存，粘贴可覆盖"
-                        : "输入 UserToken"
-                    }
-                    value={libtvTokenInput}
-                    data-testid="settings-libtv-token-input"
-                    onChange={(event) => setLibtvTokenInput(event.target.value)}
-                  />
-                </label>
-                <label className="gen-ext-field">
-                  <span>画布 ID</span>
-                  <input
-                    type="text"
-                    className="gen-ext-input"
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder="留空使用默认"
-                    value={libtvCanvasIdInput}
-                    data-testid="settings-libtv-canvas-id"
-                    onChange={(event) => setLibtvCanvasIdInput(event.target.value)}
-                  />
-                </label>
-              </div>
+              <label className="gen-ext-field">
+                <span>UserToken</span>
+                <input
+                  type="password"
+                  className="gen-ext-input"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  placeholder={
+                    ext.libtvCredentialsConfigured
+                      ? "已保存，粘贴可覆盖"
+                      : "输入 UserToken"
+                  }
+                  value={libtvTokenInput}
+                  data-testid="settings-libtv-token-input"
+                  onChange={(event) => setLibtvTokenInput(event.target.value)}
+                />
+              </label>
+
+              {canvasMovedHint("settings-libtv-canvas-moved-hint")}
 
               <details className="gen-ext-details" data-testid="settings-libtv-advanced">
                 <summary>接口地址</summary>
@@ -1128,9 +884,9 @@ function GenerationExtensionSettingsPane({
 }
 
 const WRITE_MODES: ReadonlyArray<{ value: WriteMode; title: string; detail: string }> = [
-  { value: "readonly", title: "只读档", detail: "仅查看，不修改文件" },
-  { value: "approval", title: "审批档", detail: "确认后写入" },
-  { value: "direct", title: "直写档", detail: "日常修改直接保存" },
+  { value: "readonly", title: "只读档", detail: "仅查看，不修改或导出正式文件" },
+  { value: "approval", title: "审批档", detail: "每次写入正式稿前先确认，更稳妥" },
+  { value: "direct", title: "直写档", detail: "日常修改直接保存，高风险仍需确认" },
 ];
 
 const THEME_MODES: ReadonlyArray<{ value: ThemeMode; title: string }> = [
@@ -1234,6 +990,9 @@ export function SettingsPage({
   const [diagExport, setDiagExport] = useState<DiagnosticExportResult | null>(null);
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagError, setDiagError] = useState<string | null>(null);
+  const [diagCopied, setDiagCopied] = useState(false);
+  const [diagCopyError, setDiagCopyError] = useState<string | null>(null);
+  const diagCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const diagAttemptedRef = useRef(false);
   const [aboutInfo, setAboutInfo] = useState<AboutInfoView | null>(null);
   const [aboutError, setAboutError] = useState<string | null>(null);
@@ -1281,6 +1040,10 @@ export function SettingsPage({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (diagCopyTimerRef.current !== null) {
+        clearTimeout(diagCopyTimerRef.current);
+        diagCopyTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -1439,9 +1202,9 @@ export function SettingsPage({
     };
   }, [registerCloseHandler, close]);
 
-  const navigateToProjectConfig = useCallback((): void => {
+  const navigateToProjectCanvas = useCallback((): void => {
     flushAndThen(() => {
-      navigate("project-config", {}, { skipGuards: true });
+      navigate("project-config", { tab: "canvas" }, { skipGuards: true });
     });
   }, [flushAndThen]);
 
@@ -1753,92 +1516,102 @@ export function SettingsPage({
     body = <div className="settings-blank">加载中…</div>;
   } else {
     const generalPane = (
-      <div className="settings-stack" data-testid="settings-write-mode">
-        <div className="settings-choices" role="radiogroup" aria-label="写入档位">
-          {WRITE_MODES.map((item) => (
-            <label key={item.value} className="settings-choice" data-checked={draft.writeMode === item.value ? "true" : "false"}>
-              <input
-                type="radio"
-                name="write-mode"
-                value={item.value}
-                checked={draft.writeMode === item.value}
-                onChange={() => updateGeneral({ writeMode: item.value })}
-              />
-              <span className="settings-choice__text">
-                <span className="settings-choice__title">{item.title}</span>
-                <span className="settings-choice__detail">{item.detail}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-        {draft.writeMode === "direct" && (
-          <p className="settings-warning" data-testid="settings-write-mode-warning">
-            跨场次高风险改动仍需确认
-          </p>
-        )}
-
-        <div className="settings-choices pt-3 border-t border-[var(--wb-hairline)]" role="radiogroup" aria-label="界面主题" data-testid="settings-theme-mode" style={{ marginTop: 12 }}>
-          {THEME_MODES.map((item) => (
-            <label key={item.value} className="settings-choice" data-checked={draft.themeMode === item.value ? "true" : "false"}>
-              <input
-                type="radio"
-                name="theme-mode"
-                value={item.value}
-                checked={draft.themeMode === item.value}
-                onChange={() => updateGeneral({ themeMode: item.value })}
-              />
-              <span className="settings-choice__text">
-                <span className="settings-choice__title">{item.title}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-
-        <div className="settings-choices settings-choices--locale-grid pt-3 border-t border-[var(--wb-hairline)]" role="radiogroup" aria-label="界面语言" data-testid="settings-locale-mode" style={{ marginTop: 12 }}>
-          {LOCALE_MODES.map((item) => (
-            <label key={item.value} className="settings-choice" data-checked={draft.localeMode === item.value ? "true" : "false"}>
-              <input
-                type="radio"
-                name="locale-mode"
-                value={item.value}
-                checked={draft.localeMode === item.value}
-                onChange={() => updateGeneral({ localeMode: item.value })}
-              />
-              <span className="settings-choice__text settings-choice__text--inline">
-                <span className="settings-choice__title" {...(item.autonym ? { "data-i18n-skip": "true" } : {})}>
-                  {item.title}
+      <div className="settings-groups" data-testid="settings-write-mode">
+        <section className="settings-group" aria-labelledby="settings-group-safety-title" data-testid="settings-group-safety">
+          <div className="settings-group__head">
+            <h2 id="settings-group-safety-title" className="settings-group__title">安全与保存</h2>
+            <p className="settings-group__desc">控制修改剧本、设定与分镜时的写入确认规则</p>
+          </div>
+          <div className="settings-choices" role="radiogroup" aria-label="写入档位">
+            {WRITE_MODES.map((item) => (
+              <label key={item.value} className="settings-choice" data-checked={draft.writeMode === item.value ? "true" : "false"}>
+                <input
+                  type="radio"
+                  name="write-mode"
+                  value={item.value}
+                  checked={draft.writeMode === item.value}
+                  onChange={() => updateGeneral({ writeMode: item.value })}
+                />
+                <span className="settings-choice__text">
+                  <span className="settings-choice__title">{item.title}</span>
+                  <span className="settings-choice__detail">{item.detail}</span>
                 </span>
-                {item.value === "system" ? (
-                  <span className="settings-choice__badge" data-i18n-skip="true">
-                    {LOCALE_METADATA[effectiveLocale].autonym}
+              </label>
+            ))}
+          </div>
+          {draft.writeMode === "direct" && (
+            <p className="settings-warning" data-testid="settings-write-mode-warning">
+              跨场次高风险改动仍需确认
+            </p>
+          )}
+        </section>
+
+        <section className="settings-group" aria-labelledby="settings-group-appearance-title" data-testid="settings-group-appearance">
+          <div className="settings-group__head">
+            <h2 id="settings-group-appearance-title" className="settings-group__title">外观与语言</h2>
+            <p className="settings-group__desc">切换深浅主题与界面显示语言，保存后立即生效</p>
+          </div>
+          <div className="settings-field">
+            <span>界面主题</span>
+            <div className="settings-choices settings-choices--row" role="radiogroup" aria-label="界面主题" data-testid="settings-theme-mode">
+              {THEME_MODES.map((item) => (
+                <label key={item.value} className="settings-choice settings-choice--compact" data-checked={draft.themeMode === item.value ? "true" : "false"}>
+                  <input
+                    type="radio"
+                    name="theme-mode"
+                    value={item.value}
+                    checked={draft.themeMode === item.value}
+                    onChange={() => updateGeneral({ themeMode: item.value })}
+                  />
+                  <span className="settings-choice__text">
+                    <span className="settings-choice__title">{item.title}</span>
                   </span>
-                ) : item.badge ? (
-                  <span className="settings-choice__badge" data-i18n-skip="true">
-                    {item.badge}
-                  </span>
-                ) : null}
-              </span>
-            </label>
-          ))}
-        </div>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <label className="settings-field" htmlFor="settings-locale-select">
+            <span>界面语言</span>
+            <select
+              id="settings-locale-select"
+              aria-label="界面语言"
+              data-testid="settings-locale-mode"
+              value={draft.localeMode}
+              onChange={(event) => updateGeneral({ localeMode: event.target.value as LocaleMode })}
+            >
+              {LOCALE_MODES.map((item) => (
+                <option
+                  key={item.value}
+                  value={item.value}
+                  {...(item.autonym ? { "data-i18n-skip": "true" } : {})}
+                >
+                  {item.value === "system"
+                    ? `${item.title}（${LOCALE_METADATA[effectiveLocale].autonym}）`
+                    : item.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        </section>
 
         <section
-          className="pt-3 border-t border-[var(--wb-hairline)] space-y-2"
-          style={{ marginTop: 12 }}
-          aria-label="默认项目目录"
+          className="settings-group"
+          aria-labelledby="settings-group-paths-title"
           data-testid="settings-default-workspace"
         >
+          <div className="settings-group__head">
+            <h2 id="settings-group-paths-title" className="settings-group__title">默认路径</h2>
+            <p className="settings-group__desc">设置新建与打开项目时的默认文件夹位置</p>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--wb-ink)]">
-                <FolderOpen aria-hidden size={14} />
-                <span>默认项目目录</span>
-              </div>
-              <p className="mt-1 text-xs text-[var(--wb-ink-secondary)]">
-                新建与打开的默认位置
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <p
+              className="settings-path-box flex-1"
+              data-testid="settings-default-workspace-value"
+            >
+              {draft.defaultWorkspaceDir ?? "未设置"}
+            </p>
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 className="settings-btn inline-flex items-center gap-1.5"
@@ -1861,35 +1634,34 @@ export function SettingsPage({
               </button>
             </div>
           </div>
-          <p
-            className="rounded bg-[var(--wb-input-bg)] px-2.5 py-1.5 text-xs break-all text-[var(--wb-ink-secondary)]"
-            data-testid="settings-default-workspace-value"
-          >
-            {draft.defaultWorkspaceDir ?? "未设置"}
-          </p>
         </section>
 
         <section
-          className="pt-3 border-t border-[var(--wb-hairline)]"
-          style={{ marginTop: 12 }}
-          aria-label="快捷键"
+          className="settings-group"
+          aria-labelledby="settings-group-shortcuts-title"
           data-testid="settings-shortcuts-card"
         >
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--wb-ink)] mb-2">
-            <Keyboard aria-hidden size={14} />
-            <span>快捷键</span>
+          <div className="settings-group__head">
+            <h2 id="settings-group-shortcuts-title" className="settings-group__title">
+              <Keyboard aria-hidden size={14} />
+              <span>快捷键</span>
+            </h2>
           </div>
-          <div className="grid gap-1.5 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--wb-ink-secondary)]">应用设置</span>
-              <kbd className="rounded bg-[var(--wb-input-bg)] px-1.5 py-0.5 font-mono text-[11px]">Ctrl+,</kbd>
+          <div className="settings-shortcut-list">
+            <div className="settings-shortcut-row">
+              <span>应用设置</span>
+              <kbd className="settings-kbd">Ctrl+,</kbd>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[var(--wb-ink-secondary)]">撤销 / 重做</span>
+            <div className="settings-shortcut-row">
+              <span>快捷搜索与跳转</span>
+              <kbd className="settings-kbd">Ctrl+K</kbd>
+            </div>
+            <div className="settings-shortcut-row">
+              <span>撤销 / 重做</span>
               <span className="inline-flex items-center gap-1">
-                <kbd className="rounded bg-[var(--wb-input-bg)] px-1.5 py-0.5 font-mono text-[11px]">Ctrl+Z</kbd>
-                <span className="text-[var(--wb-ink-secondary)]">/</span>
-                <kbd className="rounded bg-[var(--wb-input-bg)] px-1.5 py-0.5 font-mono text-[11px]">Ctrl+Y</kbd>
+                <kbd className="settings-kbd">Ctrl+Z</kbd>
+                <span>/</span>
+                <kbd className="settings-kbd">Ctrl+Y</kbd>
               </span>
             </div>
           </div>
@@ -1902,26 +1674,55 @@ export function SettingsPage({
     const isolationLayers = aboutInfo?.isolationLayers ?? FALLBACK_ISOLATION_LAYERS;
     const licenseEntries = aboutInfo?.licenses ?? [];
     const { buildTime, gitSha } = readBuildMetadata();
+    const ffmpegModeText = ffmpegStatus?.mode === "external-configured"
+      ? "外部 FFmpeg"
+      : ffmpegStatus?.mode === "bundled-lgpl"
+        ? effectiveExternalFfmpeg
+          ? "已改用内置组件（自选路径无效）"
+          : "内置 LGPL 版"
+        : ffmpegStatus?.mode === "external-env"
+          ? effectiveExternalFfmpeg
+            ? "已改用系统工具（自选路径无效）"
+            : "环境变量 FFmpeg"
+          : ffmpegStatus?.mode === "missing"
+            ? effectiveExternalFfmpeg
+              ? "自选路径无效 · 未检测到 FFmpeg"
+              : "未检测到内置版"
+            : aboutError !== null && !aboutLoading
+              ? "检测失败"
+              : "检测中…";
+    const diagnosticSummaryText = [
+      `CraneFilm v${aboutInfo?.version ?? "0.1.0"}`,
+      buildTime ? `构建时间 ${formatBuildTime(buildTime)}` : "",
+      gitSha ? `Commit ${gitSha}` : "",
+      `FFmpeg：${ffmpegModeText}`,
+      ffmpegStatus ? `中文字幕字体：${ffmpegStatus.fontsAvailable ? "已就绪" : "未检测到"}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const handleCopyDiagnosticInfo = async (): Promise<void> => {
+      setDiagCopyError(null);
+      const ok = await copyTextToClipboard(diagnosticSummaryText);
+      if (!mountedRef.current) return;
+      if (!ok) {
+        setDiagCopyError("无法写入剪贴板，请手动复制");
+        return;
+      }
+      if (diagCopyTimerRef.current !== null) clearTimeout(diagCopyTimerRef.current);
+      setDiagCopied(true);
+      diagCopyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setDiagCopied(false);
+        diagCopyTimerRef.current = null;
+      }, 2000);
+    };
 
     const diagnosticsPane = (
-      <div className="settings-stack" data-testid="settings-diagnostics">
-        <section className="space-y-2.5" data-testid="about-summary">
+      <div className="settings-groups" data-testid="settings-diagnostics">
+        <section className="settings-group" data-testid="about-summary">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-col gap-0.5">
-              <div className="flex items-center gap-2">
-                <Info aria-hidden size={15} />
-                <span className="text-sm font-semibold">CraneFilm v{aboutInfo?.version ?? "0.1.0"}</span>
-              </div>
-              {(buildTime || gitSha) && (
-                <p className="text-[11px] font-mono text-[var(--wb-ink-secondary)]" data-testid="about-build-meta">
-                  {[
-                    buildTime ? `构建时间 ${formatBuildTime(buildTime)}` : "",
-                    gitSha ? `Commit ${gitSha}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </p>
-              )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Info aria-hidden size={16} />
+              <span className="settings-about-version">CraneFilm v{aboutInfo?.version ?? "0.1.0"}</span>
             </div>
             <button
               type="button"
@@ -1934,8 +1735,37 @@ export function SettingsPage({
               {updateBusy ? "检查中…" : "检查更新"}
             </button>
           </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="settings-status-pill" data-testid="about-ffmpeg-mode">
+              {ffmpegModeText}
+            </span>
+            {ffmpegStatus && (
+              <span
+                className={ffmpegStatus.fontsAvailable ? "settings-status-pill settings-status-pill--ok" : "settings-status-pill settings-status-pill--warn"}
+                data-testid="about-ffmpeg-fonts"
+              >
+                {`中文字幕字体：${ffmpegStatus.fontsAvailable ? "已就绪" : "未检测到"}`}
+              </span>
+            )}
+            {aboutError !== null && !aboutLoading && (
+              <button
+                type="button"
+                className="settings-btn settings-btn--ghost inline-flex items-center gap-1"
+                data-testid="about-info-retry"
+                onClick={() => void loadAboutInfo()}
+              >
+                <RefreshCw aria-hidden size={12} />
+                <span>重试检测</span>
+              </button>
+            )}
+          </div>
+          {aboutError !== null && !aboutLoading && (
+            <p className="text-xs text-[var(--wb-danger)]" role="alert" data-testid="about-info-error">
+              {`环境信息检测失败：${aboutError}`}
+            </p>
+          )}
           <p
-            className="rounded bg-[var(--wb-input-bg)] px-2.5 py-1.5 font-mono text-xs select-text"
+            className="settings-path-box font-mono select-text"
             data-testid="about-ffmpeg-notice"
           >
             {aboutInfo?.ffmpegNotice ?? OFFICIAL_FFMPEG_NOTICE}
@@ -1954,7 +1784,7 @@ export function SettingsPage({
               <p>{updateResult.message}</p>
               {updateResult.releaseNotes && updateResult.releaseNotes.trim().length > 0 && (
                 <pre
-                  className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/15 p-2 text-[11px] text-[var(--wb-ink-2)]"
+                  className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/15 p-2 text-xs text-[var(--wb-ink-2)]"
                   data-testid="about-update-notes"
                 >
                   {updateResult.releaseNotes}
@@ -1978,251 +1808,251 @@ export function SettingsPage({
           )}
         </section>
 
-        <section className="pt-3 border-t border-[var(--wb-hairline)]" data-testid="about-isolation">
-          <details className="text-xs space-y-1.5">
-            <summary className="cursor-pointer font-semibold text-[var(--wb-ink)]">数据隔离说明</summary>
-            <ul className="mt-1.5 space-y-1 pl-4 list-disc text-[var(--wb-ink-secondary)]">
-              {isolationLayers.map((layer) => (
-                <li key={layer.id}>
-                  {layer.id === "app"
-                    ? "程序目录：仅含程序与 FFmpeg，卸载只清程序"
-                    : layer.id === "settings"
-                      ? "应用数据：保存设置与诊断包，升级保留"
-                      : "项目目录：存放项目文件，升级与卸载不触碰项目目录"}
-                </li>
-              ))}
-            </ul>
-          </details>
-        </section>
-
-        <section className="pt-3 border-t border-[var(--wb-hairline)] space-y-2.5" data-testid="about-ffmpeg-config">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Info aria-hidden size={14} />
-              <h3 className="text-xs font-semibold">本地 FFmpeg</h3>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className="text-[11px] text-[var(--wb-ink-2)]"
-                data-testid="about-ffmpeg-mode"
-              >
-                {ffmpegStatus?.mode === "external-configured"
-                  ? "外部 FFmpeg"
-                  : ffmpegStatus?.mode === "bundled-lgpl"
-                    ? effectiveExternalFfmpeg
-                      ? "已改用内置组件（自选路径无效）"
-                      : "内置 LGPL 版"
-                    : ffmpegStatus?.mode === "external-env"
-                      ? effectiveExternalFfmpeg
-                        ? "已改用系统工具（自选路径无效）"
-                        : "环境变量 FFmpeg"
-                      : ffmpegStatus?.mode === "missing"
-                        ? effectiveExternalFfmpeg
-                          ? "自选路径无效 · 未检测到 FFmpeg"
-                          : "未检测到内置版"
-                        : aboutError !== null && !aboutLoading
-                          ? "检测失败"
-                          : "检测中…"}
-              </span>
-              {ffmpegStatus && (
-                <span
-                  className={ffmpegStatus.fontsAvailable ? "text-[11px] text-[var(--wb-ok)]" : "text-[11px] text-[var(--wb-warn)]"}
-                  data-testid="about-ffmpeg-fonts"
-                >
-                  {`中文字幕字体：${ffmpegStatus.fontsAvailable ? "已就绪" : "未检测到"}`}
-                </span>
-              )}
-              {aboutError !== null && !aboutLoading && (
-                <button
-                  type="button"
-                  className="settings-btn settings-btn--ghost inline-flex items-center gap-1"
-                  data-testid="about-info-retry"
-                  onClick={() => void loadAboutInfo()}
-                >
-                  <RefreshCw aria-hidden size={12} />
-                  <span>重试检测</span>
-                </button>
-              )}
-            </div>
+        <section className="settings-group" aria-label="诊断与反馈">
+          <div className="settings-group__head">
+            <h2 className="settings-group__title">诊断与反馈</h2>
+            <p className="settings-group__desc">遇到异常时打包脱敏日志，方便排查问题</p>
           </div>
-          {aboutError !== null && !aboutLoading && (
-            <p className="text-xs text-[var(--wb-danger)]" role="alert" data-testid="about-info-error">
-              {`环境信息检测失败：${aboutError}`}
-            </p>
-          )}
-          <label className="settings-field">
-            <span>外部 FFmpeg 路径</span>
-            <input
-              type="text"
-              className="field-input"
-              spellCheck={false}
-              autoComplete="off"
-              placeholder="留空使用内置版"
-              value={ffmpegPathInput}
-              data-testid="settings-external-ffmpeg-input"
-              onChange={(event) => setFfmpegPathInput(event.target.value)}
-            />
-          </label>
           <div className="flex flex-wrap items-center gap-2">
-            {typeof window.desktop?.selectFiles === "function" && (
-              <button
-                type="button"
-                className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-                disabled={ffmpegSaveBusy}
-                data-testid="settings-external-ffmpeg-pick"
-                onClick={() => void handlePickExternalFfmpeg()}
-              >
-                <FolderOpen aria-hidden size={13} />
-                选择文件
-              </button>
-            )}
+            <button
+              type="button"
+              className="settings-btn settings-btn--primary"
+              disabled={diagBusy}
+              data-testid="diagnostics-export"
+              onClick={() => void exportDiagnosticZip()}
+            >
+              {diagBusy ? "整理中…" : "导出诊断包"}
+            </button>
             <button
               type="button"
               className="settings-btn inline-flex items-center gap-1.5"
-              disabled={ffmpegSaveBusy}
-              data-testid="settings-external-ffmpeg-save"
-              onClick={() => void handleSaveExternalFfmpeg(ffmpegPathInput)}
+              data-testid="diagnostics-copy-info"
+              onClick={() => void handleCopyDiagnosticInfo()}
             >
-              应用
+              {diagCopied ? <Check aria-hidden size={13} /> : <ClipboardCopy aria-hidden size={13} />}
+              <span>{diagCopied ? "已复制诊断信息" : "复制诊断信息"}</span>
             </button>
             <button
               type="button"
               className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-              disabled={ffmpegProbeBusy}
-              data-testid="settings-external-ffmpeg-probe"
-              onClick={() => void handleProbeFfmpeg()}
+              disabled={diagBusy}
+              data-testid="diagnostics-preview-refresh"
+              onClick={() => void loadDiagnosticPreview()}
             >
-              <FileCheck2 aria-hidden size={13} />
-              {ffmpegProbeBusy ? "检测中…" : "检测版本"}
+              <RefreshCw aria-hidden size={13} />
+              刷新预览
             </button>
-            <button
-              type="button"
-              className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-              disabled={ffmpegSaveBusy || (effectiveExternalFfmpeg === null && ffmpegPathInput.trim() === "")}
-              data-testid="settings-external-ffmpeg-reset"
-              onClick={() => {
-                void handleSaveExternalFfmpeg(null);
-              }}
-            >
-              <RotateCcw aria-hidden size={13} />
-              恢复内置
-            </button>
+            {typeof window.desktop?.revealProject === "function" && (
+              <button
+                type="button"
+                className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                data-testid="diagnostics-open-folder"
+                onClick={() => {
+                  setDiagError(null);
+                  void getDesktopBridge()
+                    .revealProject({ target: "diagnostics" })
+                    .then((opened) => {
+                      if (!opened && mountedRef.current) {
+                        setDiagError("无法打开诊断目录：目录不可用或已被系统拦截");
+                      }
+                    })
+                    .catch((err: unknown) => {
+                      if (mountedRef.current) setDiagError(toMessage(err));
+                    });
+                }}
+              >
+                <FolderOpen aria-hidden size={13} />
+                打开目录
+              </button>
+            )}
           </div>
-          {ffmpegActionMessage !== null && (
-            <p className="text-xs text-[var(--wb-ink-secondary)]" data-testid="settings-external-ffmpeg-message">{ffmpegActionMessage}</p>
+          {diagCopyError !== null && (
+            <p className="text-xs text-[var(--wb-danger)]" role="alert">{diagCopyError}</p>
           )}
-          {ffmpegProbeResult !== null && (
-            <div
-              className="rounded bg-[var(--wb-input-bg)] p-2 text-xs space-y-1"
-              data-testid="settings-external-ffmpeg-probe-result"
-              data-ok={ffmpegProbeResult.ok ? "true" : "false"}
-            >
-              <p className="font-medium">{ffmpegProbeResult.message}</p>
-              {ffmpegProbeResult.summary && <p className="font-mono text-[11px] text-[var(--wb-ink-secondary)]">{ffmpegProbeResult.summary}</p>}
+          {diagError !== null && (
+            <p className="settings-error" role="alert" data-testid="diagnostics-error">{diagError}</p>
+          )}
+          {diagExport !== null && diagExport.ok && (
+            <div className="rounded-md bg-[var(--wb-input-bg)] p-2.5 text-xs" data-testid="diagnostics-export-result">
+              <p className="font-medium">已导出：{diagExport.fileName}</p>
+              <p className="text-[var(--wb-ink-secondary)]">{diagExport.sizeBytes ?? 0} 字节 · 已保存至应用数据目录</p>
+            </div>
+          )}
+          {diagPreview !== null && (
+            <div className="space-y-2" data-testid="diagnostics-preview">
+              <div className="flex flex-wrap gap-1.5" data-testid="diagnostics-redlines">
+                {diagPreview.checks.map((check) => (
+                  <span
+                    key={check.id}
+                    data-testid={`diagnostics-check-${check.id}`}
+                    data-passed={check.passed ? "true" : "false"}
+                    className="settings-status-pill"
+                  >
+                    <span>{check.passed ? "✓" : "✕"}</span>
+                    <span>{check.label}</span>
+                  </span>
+                ))}
+              </div>
+              {diagPreview.entries.length > 0 && (
+                <details className="settings-details">
+                  <summary className="settings-details__summary">
+                    <span>{`查看诊断包文件明细（${diagPreview.entries.length}）`}</span>
+                  </summary>
+                  <div className="settings-details__body" data-testid="diagnostics-entries">
+                    {diagPreview.entries.map((entry) => (
+                      <details key={entry.name} className="py-1 text-xs">
+                        <summary className="cursor-pointer font-mono">{entry.name}（{entry.sizeBytes} 字节）</summary>
+                        <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--wb-input-bg)] p-2 text-xs text-[var(--wb-ink-secondary)]">{entry.preview}</pre>
+                      </details>
+                    ))}
+                  </div>
+                </details>
+              )}
             </div>
           )}
         </section>
 
-        {licenseEntries.length > 0 && (
-          <section className="pt-3 border-t border-[var(--wb-hairline)] space-y-2" data-testid="about-licenses">
-            <h3 className="text-xs font-semibold">开源许可（{licenseEntries.length}）</h3>
-            <div className="space-y-1.5">
-              {licenseEntries.map((entry) => (
-                <details
-                  key={entry.fileName}
-                  className="py-1 text-xs"
-                  data-testid={`about-license-${entry.fileName}`}
+        <section className="settings-group settings-group--collapsibles" aria-label="组件与合规说明">
+          <details className="settings-details" data-testid="about-ffmpeg-advanced">
+            <summary className="settings-details__summary">
+              <span>高级转码组件</span>
+            </summary>
+            <div className="settings-details__body" data-testid="about-ffmpeg-config">
+              <label className="settings-field">
+                <span>外部 FFmpeg 路径</span>
+                <input
+                  type="text"
+                  className="field-input"
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="留空使用内置版"
+                  value={ffmpegPathInput}
+                  data-testid="settings-external-ffmpeg-input"
+                  onChange={(event) => setFfmpegPathInput(event.target.value)}
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                {typeof window.desktop?.selectFiles === "function" && (
+                  <button
+                    type="button"
+                    className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                    disabled={ffmpegSaveBusy}
+                    data-testid="settings-external-ffmpeg-pick"
+                    onClick={() => void handlePickExternalFfmpeg()}
+                  >
+                    <FolderOpen aria-hidden size={13} />
+                    选择文件
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="settings-btn inline-flex items-center gap-1.5"
+                  disabled={ffmpegSaveBusy}
+                  data-testid="settings-external-ffmpeg-save"
+                  onClick={() => void handleSaveExternalFfmpeg(ffmpegPathInput)}
                 >
-                  <summary className="cursor-pointer font-medium">
-                    <span className="font-mono">{entry.fileName}</span> · {entry.licenseName}
-                  </summary>
-                  <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--wb-input-bg)] p-2 text-[11px] text-[var(--wb-ink-secondary)]">
-                    {entry.available ? entry.content : entry.summary}
-                  </pre>
-                </details>
-              ))}
+                  应用
+                </button>
+                <button
+                  type="button"
+                  className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                  disabled={ffmpegProbeBusy}
+                  data-testid="settings-external-ffmpeg-probe"
+                  onClick={() => void handleProbeFfmpeg()}
+                >
+                  <FileCheck2 aria-hidden size={13} />
+                  {ffmpegProbeBusy ? "检测中…" : "检测版本"}
+                </button>
+                <button
+                  type="button"
+                  className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
+                  disabled={ffmpegSaveBusy || (effectiveExternalFfmpeg === null && ffmpegPathInput.trim() === "")}
+                  data-testid="settings-external-ffmpeg-reset"
+                  onClick={() => {
+                    void handleSaveExternalFfmpeg(null);
+                  }}
+                >
+                  <RotateCcw aria-hidden size={13} />
+                  恢复内置
+                </button>
+              </div>
+              {ffmpegActionMessage !== null && (
+                <p className="text-xs text-[var(--wb-ink-secondary)]" data-testid="settings-external-ffmpeg-message">{ffmpegActionMessage}</p>
+              )}
+              {ffmpegProbeResult !== null && (
+                <div
+                  className="rounded bg-[var(--wb-input-bg)] p-2 text-xs space-y-1"
+                  data-testid="settings-external-ffmpeg-probe-result"
+                  data-ok={ffmpegProbeResult.ok ? "true" : "false"}
+                >
+                  <p className="font-medium">{ffmpegProbeResult.message}</p>
+                  {ffmpegProbeResult.summary && <p className="font-mono text-xs text-[var(--wb-ink-secondary)]">{ffmpegProbeResult.summary}</p>}
+                </div>
+              )}
             </div>
-          </section>
-        )}
+          </details>
 
-        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[var(--wb-hairline)]">
-          <button
-            type="button"
-            className="settings-btn"
-            disabled={diagBusy}
-            data-testid="diagnostics-export"
-            onClick={() => void exportDiagnosticZip()}
-          >
-            {diagBusy ? "整理中…" : "导出诊断"}
-          </button>
-          <button
-            type="button"
-            className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-            disabled={diagBusy}
-            data-testid="diagnostics-preview-refresh"
-            onClick={() => void loadDiagnosticPreview()}
-          >
-            <RefreshCw aria-hidden size={13} />
-            刷新预览
-          </button>
-          {typeof window.desktop?.revealProject === "function" && (
-            <button
-              type="button"
-              className="settings-btn settings-btn--ghost inline-flex items-center gap-1.5"
-              data-testid="diagnostics-open-folder"
-              onClick={() => {
-                setDiagError(null);
-                void getDesktopBridge()
-                  .revealProject({ target: "diagnostics" })
-                  .then((opened) => {
-                    if (!opened && mountedRef.current) {
-                      setDiagError("无法打开诊断目录：目录不可用或已被系统拦截");
-                    }
-                  })
-                  .catch((err: unknown) => {
-                    if (mountedRef.current) setDiagError(toMessage(err));
-                  });
-              }}
-            >
-              <FolderOpen aria-hidden size={13} />
-              打开目录
-            </button>
+          {(buildTime || gitSha) && (
+            <details className="settings-details" data-testid="about-build-details">
+              <summary className="settings-details__summary">
+                <span>构建与版本明细</span>
+              </summary>
+              <div className="settings-details__body">
+                <p className="text-xs font-mono text-[var(--wb-ink-secondary)]" data-testid="about-build-meta">
+                  {[
+                    buildTime ? `构建时间 ${formatBuildTime(buildTime)}` : "",
+                    gitSha ? `Commit ${gitSha}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+              </div>
+            </details>
           )}
-        </div>
-        {diagError !== null && (
-          <p className="settings-error" role="alert" data-testid="diagnostics-error">{diagError}</p>
-        )}
-        {diagExport !== null && diagExport.ok && (
-          <div className="rounded-md bg-[var(--wb-input-bg)] p-2.5 text-xs" data-testid="diagnostics-export-result">
-            <p className="font-medium">已导出：{diagExport.fileName}</p>
-            <p className="text-[var(--wb-ink-secondary)]">{diagExport.sizeBytes ?? 0} 字节 · 已保存至应用数据目录</p>
-          </div>
-        )}
-        {diagPreview !== null && (
-          <div className="space-y-3" data-testid="diagnostics-preview">
-            <div className="flex flex-wrap gap-1.5" data-testid="diagnostics-redlines">
-              {diagPreview.checks.map((check) => (
-                <span
-                  key={check.id}
-                  data-testid={`diagnostics-check-${check.id}`}
-                  data-passed={check.passed ? "true" : "false"}
-                  className="inline-flex items-center gap-1 rounded bg-[var(--wb-panel-2)] px-2 py-0.5 text-[11px]"
-                >
-                  <span>{check.passed ? "✓" : "✕"}</span>
-                  <span>{check.label}</span>
-                </span>
-              ))}
+
+          <details className="settings-details" data-testid="about-isolation">
+            <summary className="settings-details__summary">
+              <span>数据隔离说明</span>
+            </summary>
+            <div className="settings-details__body">
+              <ul className="space-y-1 pl-4 list-disc text-xs text-[var(--wb-ink-secondary)]">
+                {isolationLayers.map((layer) => (
+                  <li key={layer.id}>
+                    {layer.id === "app"
+                      ? "程序目录：仅含程序与 FFmpeg，卸载只清程序"
+                      : layer.id === "settings"
+                        ? "应用数据：保存设置与诊断包，升级保留"
+                        : "项目目录：存放项目文件，升级与卸载不触碰项目目录"}
+                  </li>
+                ))}
+              </ul>
             </div>
-            <div className="space-y-2" data-testid="diagnostics-entries">
-              {diagPreview.entries.map((entry) => (
-                <details key={entry.name} className="py-1 text-xs border-t border-[var(--wb-hairline)]">
-                  <summary className="cursor-pointer font-mono">{entry.name}（{entry.sizeBytes} 字节）</summary>
-                  <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-[var(--wb-input-bg)] p-2 text-[11px] text-[var(--wb-ink-secondary)]">{entry.preview}</pre>
-                </details>
-              ))}
-            </div>
-          </div>
-        )}
+          </details>
+
+          {licenseEntries.length > 0 && (
+            <details className="settings-details" data-testid="about-licenses">
+              <summary className="settings-details__summary">
+                <span>{`查看开源组件许可（${licenseEntries.length}）`}</span>
+              </summary>
+              <div className="settings-details__body space-y-1.5">
+                {licenseEntries.map((entry) => (
+                  <details
+                    key={entry.fileName}
+                    className="py-1 text-xs"
+                    data-testid={`about-license-${entry.fileName}`}
+                  >
+                    <summary className="cursor-pointer font-medium">
+                      <span className="font-mono">{entry.fileName}</span> · {entry.licenseName}
+                    </summary>
+                    <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-[var(--wb-input-bg)] p-2 text-xs text-[var(--wb-ink-secondary)]">
+                      {entry.available ? entry.content : entry.summary}
+                    </pre>
+                  </details>
+                ))}
+              </div>
+            </details>
+          )}
+        </section>
       </div>
     );
 
@@ -2246,24 +2076,6 @@ export function SettingsPage({
               </button>
             );
           })}
-          {project !== null && (
-            <div
-              className="mt-auto pt-3 border-t border-[var(--wb-hairline)]"
-              data-testid="settings-project-config-shortcut-wrap"
-            >
-              <button
-                type="button"
-                className="settings-btn settings-btn--ghost w-full inline-flex items-center justify-between gap-2 text-xs"
-                data-testid="settings-goto-project-config"
-                onClick={navigateToProjectConfig}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <SlidersHorizontal aria-hidden size={14} />
-                  <span>项目配置</span>
-                </span>
-              </button>
-            </div>
-          )}
         </nav>
         <div className="settings-main">
           {(generationPaneMounted || tab === "generation") && (
@@ -2271,7 +2083,6 @@ export function SettingsPage({
               <GenerationExtensionSettingsPane
                 view={view}
                 isReadOnly={(draft?.writeMode ?? view.writeMode.value) === "readonly"}
-                projectName={project?.projectName ?? null}
                 projectRoot={project?.projectRoot ?? null}
                 onSaveExtension={(patch) => persistPatch({ generationExtension: patch })}
                 onCapturePersistSeq={() => persistSeqRef.current}
@@ -2300,6 +2111,7 @@ export function SettingsPage({
                   externalReturnFocusRef.current = triggerEl instanceof HTMLButtonElement ? triggerEl : null;
                   setPendingExternalUrl(url);
                 }}
+                onGoToProjectCanvas={navigateToProjectCanvas}
               />
             </div>
           )}

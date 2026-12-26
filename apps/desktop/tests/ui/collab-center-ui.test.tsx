@@ -508,11 +508,11 @@ describe("方向 3 切片 3 · 项目配置第 5 页签「外部 AI 协作」", 
     expect(screen.getByTestId("project-config-tab-collab")).toHaveTextContent("外部 AI 协作");
     expect(api.calls("GET", "/api/project/collab/status")).toBe(0);
 
-    // 切换到第 5 页签后懒加载协作状态并隐藏配置表单保存按钮
+    // 切换到「外部 AI 协作」页签后懒加载协作状态；统一底栏常驻「保存改动」与「关闭」（干净态禁用保存）
     fireEvent.click(screen.getByTestId("project-config-tab-collab"));
     expect(await screen.findByTestId("project-config-pane-collab")).toBeInTheDocument();
-    expect(screen.queryByTestId("project-config-save")).toBeNull();
-    expect(screen.getByTestId("project-config-collab-close")).toBeInTheDocument();
+    expect(screen.getByTestId("project-config-save")).toBeDisabled();
+    expect(screen.getByTestId("project-config-footer-close")).toBeInTheDocument();
     expect(api.calls("GET", "/api/project/collab/status")).toBe(1);
 
     // 校验 4 家编辑器状态、缺文件数与通用开放标准入口状态
@@ -918,10 +918,12 @@ describe("方向 3 切片 3 · 冷审返修回归（P1/P2 全项）", () => {
       fireEvent.change(screen.getByTestId("project-config-aspect-ratio"), { target: { value: "9:16" } });
       expect((screen.getByTestId("project-config-aspect-ratio") as HTMLSelectElement).value).toBe("9:16");
 
-      // 切到 collab，页脚左侧应展示温和的未保存草稿提醒
+      // 切到 collab，统一底栏保留「有未保存的改动」提醒与「保存改动 / 放弃改动 / 关闭」
       fireEvent.click(screen.getByTestId("project-config-tab-collab"));
       expect(await screen.findByTestId("project-config-pane-collab")).toBeInTheDocument();
-      expect(screen.getByTestId("project-config-collab-unsaved-hint")).toHaveTextContent("未保存修改");
+      expect(screen.getByTestId("project-config-unsaved-hint")).toHaveTextContent("有未保存的改动");
+      expect(screen.getByTestId("project-config-save")).toBeEnabled();
+      expect(screen.getByTestId("project-config-discard")).toBeEnabled();
 
       // 设 Cursor 为主用并点击同步（请求挂起在途）
       fireEvent.click(screen.getByTestId("collab-ide-primary-cursor"));
@@ -934,9 +936,9 @@ describe("方向 3 切片 3 · 冷审返修回归（P1/P2 全项）", () => {
       // 同步在途禁用页签切换与所有关闭入口
       expect(screen.getByTestId("project-config-tab-specs")).toBeDisabled();
       expect(screen.getByTestId("project-config-close")).toBeDisabled();
-      expect(screen.getByTestId("project-config-collab-close")).toBeDisabled();
+      expect(screen.getByTestId("project-config-footer-close")).toBeDisabled();
       fireEvent.click(screen.getByTestId("project-config-tab-specs"));
-      fireEvent.click(screen.getByTestId("project-config-collab-close"));
+      fireEvent.click(screen.getByTestId("project-config-footer-close"));
       fireEvent.mouseDown(screen.getByTestId("project-config-overlay"));
       fireEvent.keyDown(document, { key: "Escape" });
       expect(onClose).not.toHaveBeenCalled();
@@ -953,7 +955,7 @@ describe("方向 3 切片 3 · 冷审返修回归（P1/P2 全项）", () => {
       await waitFor(() => expect(screen.getByTestId("collab-sync-notice")).toHaveTextContent("已同步所选编辑器规则"));
       expect(configUpdatedEvents).toContainEqual({ ide: "cursor" });
       expect(screen.getByTestId("project-config-tab-specs")).toBeEnabled();
-      expect(screen.getByTestId("project-config-collab-close")).toBeEnabled();
+      expect(screen.getByTestId("project-config-footer-close")).toBeEnabled();
 
       // 切回 specs，原有未保存草稿仍保留；点击保存后 PUT 不含 ide、不覆盖新主 IDE cursor
       fireEvent.click(screen.getByTestId("project-config-tab-specs"));
@@ -970,7 +972,7 @@ describe("方向 3 切片 3 · 冷审返修回归（P1/P2 全项）", () => {
       // 保存后草稿已干净，再切回 collab 不再显示未保存草稿提醒
       fireEvent.click(screen.getByTestId("project-config-tab-collab"));
       expect(await screen.findByTestId("project-config-pane-collab")).toBeInTheDocument();
-      expect(screen.queryByTestId("project-config-collab-unsaved-hint")).toBeNull();
+      expect(screen.queryByTestId("project-config-unsaved-hint")).toBeNull();
     } finally {
       window.removeEventListener("avw:project-config-updated", onConfigUpdated);
     }

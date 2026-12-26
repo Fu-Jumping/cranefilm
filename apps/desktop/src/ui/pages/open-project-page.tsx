@@ -38,7 +38,7 @@ import { errorGuidance } from "../lib/error-guidance.js";
 import { useLocale } from "../lib/i18n.js";
 import { isImeComposing } from "../lib/keyboard-guards.js";
 import { navigate } from "../lib/router.js";
-import { forgetRecentProject, formatOpenedAt, getRecentProjects, relinkRecentProject, subscribeRecentProjects } from "../lib/recent-projects.js";
+import { forgetRecentProject, forgetRecentProjects, formatOpenedAt, getRecentProjects, relinkRecentProject, subscribeRecentProjects } from "../lib/recent-projects.js";
 import { setOpenSummary } from "../lib/session-store.js";
 import type { CreateProjectInput, Ide, KeyframeMode, RecentProjectCheckItem, StarterMode, WorkflowProfile } from "../lib/types.js";
 
@@ -126,7 +126,7 @@ const STARTER_MODE_OPTIONS: ReadonlyArray<{ value: StarterMode; label: string; i
 const KEYFRAME_MODE_OPTIONS: ReadonlyArray<{ value: KeyframeMode; label: string; icon: LucideIcon }> = [
   { value: "on_demand", label: "按需出图", icon: ImagePlus },
   { value: "skip", label: "跳过直出", icon: FastForward },
-  { value: "all", label: "逐镜出图", icon: Layers },
+  { value: "all", label: "逐镜关键帧", icon: Layers },
 ];
 
 const WORKFLOW_PROFILE_OPTIONS: ReadonlyArray<{ value: WorkflowProfile; label: string; icon: LucideIcon }> = [
@@ -176,11 +176,19 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
   const [initialScript, setInitialScript] = useState("");
   const [lastAttemptedPath, setLastAttemptedPath] = useState<string | null>(null);
   const [relinkingRoot, setRelinkingRoot] = useState<string | null>(null);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
   const anyBusy = opening || creating || relinkingRoot !== null;
 
   /** 项目记忆：清单变化时（打开成功 / 移除 / 另一窗口写入）首页即时刷新。 */
   const effectiveLocale = useLocale();
   const recent = useSyncExternalStore(subscribeRecentProjects, getRecentProjects);
+  const missingRecentRoots = recent
+    .filter((item) => {
+      const check = recentChecks.get(item.projectRoot);
+      return check !== undefined && check.status !== "ok";
+    })
+    .map((item) => item.projectRoot);
+  const hasExplicitCreateDir = createParentDir.trim().length > 0;
 
   const presentError = (nextError: OpenErrorView | null): void => {
     setError(nextError);
@@ -527,7 +535,12 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
             <span className="start-hero__logo" aria-hidden>
               <CraneFilmLogo size={26} />
             </span>
-            <h1 className="start-hero__title">CraneFilm</h1>
+            <div className="start-hero__copy">
+              <h1 className="start-hero__title">CraneFilm</h1>
+              <p className="start-hero__tagline" data-testid="start-tagline">
+                本地优先的 AI 视频剧本、设定、分镜与成片工作台
+              </p>
+            </div>
           </div>
 
           {serviceWarning !== null && (
@@ -669,7 +682,31 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
         </section>
 
         <section className="start-recent-panel" aria-label="最近项目" data-testid="recent-projects">
-          <h2 className="start-recent-panel__title">最近项目</h2>
+          <div className="start-recent-panel__head">
+            <h2 className="start-recent-panel__title">最近项目</h2>
+            {missingRecentRoots.length > 0 && (
+              <button
+                type="button"
+                className="start-recent-cleanup"
+                data-testid="recent-cleanup-missing"
+                disabled={anyBusy}
+                title="仅移除列表中的失效记录，不删除磁盘文件"
+                onClick={() => {
+                  const count = missingRecentRoots.length;
+                  forgetRecentProjects(missingRecentRoots);
+                  setCleanupNotice(`已移除 ${count} 条失效记录，磁盘文件未受影响`);
+                }}
+              >
+                <X aria-hidden size={13} />
+                <span>{`清理失效记录（${missingRecentRoots.length}）`}</span>
+              </button>
+            )}
+          </div>
+          {cleanupNotice !== null && (
+            <p className="start-recent-notice" role="status" data-testid="recent-cleanup-notice">
+              {cleanupNotice}
+            </p>
+          )}
           {recent.length === 0 ? (
             <div className="start-recent-empty" data-testid="recent-projects-empty">
               <span className="start-recent-empty__icon" aria-hidden>
@@ -813,7 +850,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                   type="text"
                   className="start-input"
                   aria-label="所在目录"
-                  placeholder="留空将在创建时选择空文件夹"
+                  placeholder="留空点下方按钮时再选空文件夹"
                   value={createParentDir}
                   data-testid="create-project-parent-dir"
                   onChange={(event) => {
@@ -821,7 +858,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                   }}
                 />
                 {defaultWorkspaceDir !== null && (
-                  <p className="text-[11px] text-[var(--wb-ink-2)]" data-testid="create-project-default-dir-hint">
+                  <p className="start-field__hint" data-testid="create-project-default-dir-hint">
                     <span>默认打开位置：</span>
                     <UserText>{defaultWorkspaceDir}</UserText>
                   </p>
@@ -830,7 +867,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
 
               <div className="start-field">
                 <span className="start-field__label">起步方式</span>
-                <div className="start-mode-grid" role="radiogroup" aria-label="起步方式" data-testid="create-starter-mode">
+                <div className="start-mode-grid start-mode-grid--seg" role="radiogroup" aria-label="起步方式" data-testid="create-starter-mode">
                   {STARTER_MODE_OPTIONS.map((option) => {
                     const Icon = option.icon;
                     const checked = starterMode === option.value;
@@ -850,11 +887,12 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                     );
                   })}
                 </div>
+                <p className="start-field__hint">决定新建后从哪个环节开始</p>
               </div>
 
               <div className="start-field">
-                <span className="start-field__label">关键帧</span>
-                <div className="start-mode-grid start-mode-grid--compact" role="radiogroup" aria-label="关键帧策略" data-testid="create-keyframe-mode">
+                <span className="start-field__label">关键帧策略</span>
+                <div className="start-mode-grid start-mode-grid--seg start-mode-grid--compact" role="radiogroup" aria-label="关键帧策略" data-testid="create-keyframe-mode">
                   {KEYFRAME_MODE_OPTIONS.map((option) => {
                     const Icon = option.icon;
                     const checked = keyframeMode === option.value;
@@ -874,11 +912,12 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                     );
                   })}
                 </div>
+                <p className="start-field__hint">控制分镜后是否先出静态参考图</p>
               </div>
 
               <div className="start-field">
-                <span className="start-field__label">流程</span>
-                <div className="start-mode-grid start-mode-grid--two start-mode-grid--compact" role="radiogroup" aria-label="流程模式" data-testid="create-workflow-profile">
+                <span className="start-field__label">流程模式</span>
+                <div className="start-mode-grid start-mode-grid--seg start-mode-grid--two start-mode-grid--compact" role="radiogroup" aria-label="流程模式" data-testid="create-workflow-profile">
                   {WORKFLOW_PROFILE_OPTIONS.map((option) => {
                     const Icon = option.icon;
                     const checked = workflowProfile === option.value;
@@ -898,11 +937,12 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                     );
                   })}
                 </div>
+                <p className="start-field__hint">标准分步审核，敏捷快速推进</p>
               </div>
 
               <div className="start-field">
                 <span className="start-field__label">默认外部编辑器</span>
-                <div className="start-mode-grid start-mode-grid--two start-mode-grid--compact" role="radiogroup" aria-label="默认外部编辑器" data-testid="create-primary-ide">
+                <div className="start-mode-grid start-mode-grid--seg start-mode-grid--two start-mode-grid--compact" role="radiogroup" aria-label="默认外部编辑器" data-testid="create-primary-ide">
                   {PRIMARY_IDE_OPTIONS.map((option) => {
                     const Icon = option.icon;
                     const checked = primaryIde === option.value;
@@ -922,6 +962,7 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                     );
                   })}
                 </div>
+                <p className="start-field__hint">仅配合外部 AI 编辑器时需改选</p>
               </div>
 
               {starterMode === "script" && (
@@ -989,13 +1030,13 @@ export function OpenProjectPage({ initialAction }: { initialAction?: "new" } = {
                 type="button"
                 className="start-modal__submit"
                 disabled={creating}
-                aria-label="选择空文件夹并创建"
-                title="选择空文件夹并创建"
+                aria-label={hasExplicitCreateDir ? "创建项目" : "选择目录并创建"}
+                title={hasExplicitCreateDir ? "在所选空目录创建项目" : "点击后选择空文件夹并创建"}
                 data-testid="create-project-button"
                 onClick={() => void createProject()}
               >
                 {creating ? <Loader2 aria-hidden size={15} className="animate-spin" /> : <FolderPlus aria-hidden size={15} />}
-                <span>{creating ? "创建中…" : "创建"}</span>
+                <span>{creating ? "创建中…" : hasExplicitCreateDir ? "创建" : "选择目录并创建"}</span>
               </button>
             </footer>
           </FocusTrapDialog>

@@ -1109,6 +1109,9 @@
 .tree-empty { padding: .3rem .5rem; font-size: 12px; color: var(--wb-ink-3); }
 
 /* ---- 开始页：非对称双栏无描边舞台 ---- */
+.app-shell--open:has(.start-stage) .app-titlebar__project {
+  display: none;
+}
 .start-layout {
   display: flex;
   align-items: center;
@@ -1130,9 +1133,21 @@
 }
 .start-hero {
   display: flex;
-  align-items: center;
-  gap: .75rem;
+  align-items: flex-start;
+  gap: .85rem;
   margin-bottom: 1.75rem;
+}
+.start-hero__copy {
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+  min-width: 0;
+}
+.start-hero__tagline {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--wb-ink-2);
 }
 .start-hero__logo {
   display: grid;
@@ -1418,12 +1433,57 @@
   border-radius: 14px;
   background: var(--wb-panel);
 }
+.start-recent-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .9rem;
+}
 .start-recent-panel__title {
-  margin: 0 0 .9rem;
+  margin: 0;
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: .02em;
   color: var(--wb-ink-2);
+}
+.start-recent-cleanup {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-height: 28px;
+  padding: 0 .65rem;
+  border: 1px solid var(--wb-hairline-strong);
+  border-radius: 7px;
+  background: var(--wb-panel-2);
+  color: var(--wb-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease, border-color .14s ease;
+}
+.start-recent-cleanup:hover:not(:disabled) {
+  background: var(--wb-panel-3);
+  border-color: var(--wb-control-border);
+  color: var(--wb-ink);
+}
+.start-recent-cleanup:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 1px;
+}
+.start-recent-cleanup:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.start-recent-notice {
+  margin: 0 0 .75rem;
+  padding: .5rem .75rem;
+  border-radius: 8px;
+  background: var(--wb-panel-2);
+  color: var(--wb-ink-2);
+  font-size: 12px;
+  line-height: 1.45;
 }
 .start-recent-empty {
   flex: 1;
@@ -1616,15 +1676,21 @@
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 1.1rem;
+  gap: var(--space-6, 24px);
   padding: 1.25rem;
 }
-.start-field { display: flex; flex-direction: column; gap: .5rem; }
-.start-field__label { font-size: 13px; font-weight: 500; color: var(--wb-ink-2); }
+.start-field { display: flex; flex-direction: column; gap: .45rem; }
+.start-field__label { font-size: 13px; font-weight: 700; color: var(--wb-ink); }
+.start-field__hint { margin: 0; font-size: 12px; line-height: 1.45; color: var(--wb-ink-3); }
 .start-mode-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: .5rem;
+  gap: .35rem;
+}
+.start-mode-grid--seg {
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--wb-seg-track);
 }
 .start-mode-grid--two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1634,33 +1700,31 @@
   align-items: center;
   justify-content: center;
   gap: .4rem;
-  height: 40px;
+  height: 36px;
   padding: 0 .65rem;
-  border: 1px solid var(--wb-control-border);
-  border-radius: 9px;
-  background: var(--wb-panel-2);
-  color: var(--wb-ink-variant);
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wb-ink-2);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+  transition: background-color .14s ease, color .14s ease;
 }
 .start-mode-option:hover {
   background: var(--wb-hover);
-  border-color: var(--wb-ink-3);
   color: var(--wb-ink);
 }
 .start-mode-option:active { background: var(--wb-panel-3); }
 .start-mode-option[aria-checked="true"] {
-  border-color: var(--wb-accent);
   background: var(--wb-accent);
   color: var(--wb-accent-ink);
-  font-weight: 600;
+  font-weight: 700;
 }
 .start-mode-option[aria-checked="true"]:hover {
   background: var(--wb-accent);
   color: var(--wb-accent-ink);
-  opacity: .88;
+  opacity: .9;
 }
 .start-mode-option:focus-visible { outline: 2px solid var(--wb-accent); outline-offset: 2px; }
 .start-textarea {

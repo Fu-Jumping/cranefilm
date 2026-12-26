@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { App } from "../../src/ui/app.js";
+import { ProjectConfigModal } from "../../src/ui/pages/project-config-modal.js";
 import { SettingsPage } from "../../src/ui/pages/settings-page.js";
 import { setOpenSummary } from "../../src/ui/lib/session-store.js";
 import { navigate } from "../../src/ui/lib/router.js";
@@ -316,7 +317,7 @@ describe("应用设置弹窗 · 加载失败、关闭与浮层行为", () => {
     expect(overlay.parentElement).toBe(shell.parentElement);
   });
 
-  it("即梦画布列表含多个空标题或同名「未命名画布」时按归一化标题计数并附加区分后缀", async () => {
+  it("即梦画布列表（已迁至项目配置）含多个空标题或同名「未命名画布」时按归一化标题计数并附加区分后缀", async () => {
     setOpenSummary(SUMMARY_FIXTURE);
     const viewWithDreamina: AppSettingsView = {
       ...makeView(),
@@ -332,25 +333,41 @@ describe("应用设置弹窗 · 加载失败、关闭与浮层行为", () => {
         libtvCredentialsConfigured: false,
       },
     };
-    mountDialog([
+    const api = routingApiRequest([
       ...baseRoutes(viewWithDreamina),
       {
         method: "GET",
-        path: "/api/extensions/generation/dreamina/auth",
+        path: "/api/project/config",
         respond: () =>
           okBody({
-            installed: true,
-            cliAvailable: true,
-            cliVersion: "1.0.0",
-            version: "1.0.0",
-            loggedIn: true,
-            authenticated: true,
-            authRequired: false,
-            accountLabel: "测试账号",
-            accountIdMasked: "u***1",
-            membership: "标准",
-            credits: 100,
-            message: "已连接即梦",
+            ide: "codex",
+            aspectRatio: "16:9",
+            fps: 24,
+            researchStepEnabled: false,
+            enhancedFlowEnabled: true,
+            roughCutEnabled: false,
+            workflowProfile: "standard",
+            keyframeMode: "on_demand",
+            imageModel: "lib-image-2.6-s",
+            videoModel: "star-video2.5",
+            imageSettings: {},
+            videoSettings: {},
+            styleMode: "text",
+            turnaroundKeepWhiteBg: true,
+            imageAvoidWords: "",
+            videoStyleLimit: "",
+            videoNoMusic: true,
+            videoNoSubtitle: true,
+            videoKeepAmbient: true,
+            videoIncludeSegDuration: false,
+            pricingUpdatedAt: "2026-12-01",
+            overrides: {
+              totalShots: 0,
+              imageModelOverrides: 0,
+              videoModelOverrides: 0,
+              imageAvoidOverrides: 0,
+              videoStyleOverrides: 0,
+            },
           }),
       },
       {
@@ -369,9 +386,10 @@ describe("应用设置弹窗 · 加载失败、关闭与浮层行为", () => {
           }),
       },
     ]);
+    installDesktopStub({ apiRequest: api });
+    render(<ProjectConfigModal initialTab="canvas" onClose={vi.fn()} />);
 
-    fireEvent.click(await screen.findByTestId("settings-tab-generation"));
-    const selectEl = (await screen.findByTestId("settings-dreamina-canvas-select")) as HTMLSelectElement;
+    const selectEl = (await screen.findByTestId("project-canvas-dreamina-select")) as HTMLSelectElement;
     const optionTexts = Array.from(selectEl.options).map((option) => option.textContent ?? "");
 
     expect(optionTexts).toEqual([
@@ -379,6 +397,6 @@ describe("应用设置弹窗 · 加载失败、关闭与浮层行为", () => {
       "未命名画布（#200002）",
       "雨巷分镜主画布",
     ]);
-    expect(screen.getByTestId("settings-dreamina-bound-canvas")).toHaveTextContent("未命名画布（#100001）");
+    expect(screen.getByTestId("project-canvas-dreamina-bound")).toHaveTextContent("未命名画布（#100001）");
   });
 });

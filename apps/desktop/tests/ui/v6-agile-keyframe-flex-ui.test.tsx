@@ -389,8 +389,8 @@ describe("D63 Wave 2 · 新建项目与项目配置弹窗", () => {
     expect(within(screen.getByTestId("create-keyframe-mode")).getByRole("radio", { name: "按需出图" })).toHaveAttribute("aria-checked", "true");
     expect(within(screen.getByTestId("create-workflow-profile")).getByRole("radio", { name: "标准" })).toHaveAttribute("aria-checked", "true");
 
-    // 再次切换并提交
-    await user.click(within(screen.getByTestId("create-keyframe-mode")).getByRole("radio", { name: "逐镜出图" }));
+    // 再次切换并提交（全站统一为「逐镜关键帧」）
+    await user.click(within(screen.getByTestId("create-keyframe-mode")).getByRole("radio", { name: "逐镜关键帧" }));
     await user.click(within(screen.getByTestId("create-workflow-profile")).getByRole("radio", { name: "敏捷" }));
     await user.click(screen.getByTestId("create-project-button"));
 

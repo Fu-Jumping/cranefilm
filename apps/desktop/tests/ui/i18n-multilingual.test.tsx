@@ -174,21 +174,22 @@ describe("CraneFilm Desktop 6-Language Live UI Switching (zh-CN / zh-TW / en / j
     render(<App />);
     await screen.findByTestId("overview-page");
 
-    // Open Settings and verify all 6 native autonyms + System Default exist
+    // Open Settings and verify all 6 native autonyms + System Default exist in single-line select
     fireEvent.click(screen.getByTestId("sidebar-settings"));
-    const localeGroup = await screen.findByTestId("settings-locale-mode");
-    expect(localeGroup).toHaveTextContent("简体中文");
-    expect(localeGroup).toHaveTextContent("繁體中文");
-    expect(localeGroup).toHaveTextContent("English");
-    expect(localeGroup).toHaveTextContent("日本語");
-    expect(localeGroup).toHaveTextContent("Français");
-    expect(localeGroup).toHaveTextContent("Español");
+    const localeSelect = (await screen.findByTestId("settings-locale-mode")) as HTMLSelectElement;
+    expect(localeSelect.tagName).toBe("SELECT");
+    expect(localeSelect).toHaveTextContent("简体中文");
+    expect(localeSelect).toHaveTextContent("繁體中文");
+    expect(localeSelect).toHaveTextContent("English");
+    expect(localeSelect).toHaveTextContent("日本語");
+    expect(localeSelect).toHaveTextContent("Français");
+    expect(localeSelect).toHaveTextContent("Español");
 
     // Switch to Traditional Chinese in Settings -> autonyms stay untouched and shell uses idiomatic Taiwan Traditional Chinese!
-    fireEvent.click(within(localeGroup).getByRole("radio", { name: /繁體中文/u }));
+    fireEvent.change(localeSelect, { target: { value: "zh-TW" } });
     await waitFor(() => expect(document.documentElement.lang).toBe("zh-TW"));
-    expect(localeGroup).toHaveTextContent("简体中文");
-    expect(localeGroup).toHaveTextContent("繁體中文");
+    expect(localeSelect).toHaveTextContent("简体中文");
+    expect(localeSelect).toHaveTextContent("繁體中文");
 
     fireEvent.click(screen.getByTestId("settings-close"));
     await waitFor(() => expect(screen.queryByTestId("settings-page")).not.toBeInTheDocument());

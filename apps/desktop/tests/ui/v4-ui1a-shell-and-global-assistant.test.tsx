@@ -299,13 +299,14 @@ describe("UI-1A · 壳层实时状态、双主题持久化与 #/project-config �
     await waitFor(() => expect(screen.queryByTestId("project-config-modal")).toBeNull());
     expect(window.location.hash).toBe("#/overview");
 
-    // 深链直达 style 页签
+    // 深链直达 style → 自动映射至「画面与视频规则」并聚焦风格分组
     await act(async () => {
       window.location.hash = "#/project-config?tab=style";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
     const host = await screen.findByTestId("project-config-modal");
-    expect(await within(host).findByTestId("project-config-tab-style")).toHaveAttribute("data-active", "true");
+    expect(await within(host).findByTestId("project-config-tab-rules")).toHaveAttribute("data-active", "true");
+    expect(within(host).getByTestId("project-config-pane-rules")).toHaveAttribute("data-focus-section", "style");
   });
 });
 
@@ -475,7 +476,8 @@ describe("UI-1A 审计返修专项回归", () => {
     const { rerender } = render(<ProjectConfigModal onClose={vi.fn()} initialTab="specs" />);
     expect(await screen.findByTestId("project-config-tab-specs")).toHaveAttribute("data-active", "true");
     rerender(<ProjectConfigModal onClose={vi.fn()} initialTab="video" />);
-    expect(screen.getByTestId("project-config-tab-video")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("project-config-tab-rules")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("project-config-pane-rules")).toHaveAttribute("data-focus-section", "video");
     cleanup();
 
     setOpenSummary(DEMO_SUMMARY);

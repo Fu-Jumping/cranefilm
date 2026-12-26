@@ -142,6 +142,13 @@ export function forgetRecentProject(projectRoot: string): RecentProject[] {
   return commit(getRecentProjects().filter((item) => normalized(item.projectRoot) !== key));
 }
 
+/** 批量移除多条失效记录，只更新本机历史清单，绝不删除磁盘文件。 */
+export function forgetRecentProjects(projectRoots: readonly string[]): RecentProject[] {
+  if (projectRoots.length === 0) return getRecentProjects();
+  const removeKeys = new Set(projectRoots.map((root) => normalized(root)));
+  return commit(getRecentProjects().filter((item) => !removeKeys.has(normalized(item.projectRoot))));
+}
+
 export function clearRecentProjects(): void {
   cache = [];
   try {

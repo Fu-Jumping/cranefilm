@@ -9738,5 +9738,71 @@
     "続ける：{0}",
     "Continuer : {0}",
     "Continuar: {0}"
+  ],
+  [
+    "^已移除 (\\d+) 条失效记录，磁盘文件未受影响$",
+    [
+      0
+    ],
+    "已移除 {0} 筆失效紀錄，磁碟檔案未受影響",
+    "Removed {0} missing entries; disk files were not touched",
+    "無効な履歴を {0} 件削除しました（ディスク上のファイルはそのままです）",
+    "{0} entrées introuvables retirées ; fichiers sur disque intacts",
+    "Se quitaron {0} entradas rotas; los archivos del disco no se tocaron"
+  ],
+  [
+    "^清理失效记录（(\\d+)）$",
+    [
+      0
+    ],
+    "清理失效紀錄（{0}）",
+    "Clear missing ({0})",
+    "無効な履歴を削除（{0}）",
+    "Nettoyer introuvables ({0})",
+    "Limpiar rotas ({0})"
+  ],
+  [
+    "^保存画布 ID 失败：(.+)$",
+    [
+      0
+    ],
+    "儲存畫布 ID 失敗：{0}",
+    "Failed to save canvas ID: {0}",
+    "キャンバス ID の保存に失敗しました：{0}",
+    "Échec de l'enregistrement de l'ID de canevas : {0}",
+    "No se pudo guardar el ID de lienzo: {0}"
+  ],
+  [
+    "^模型价格参考更新于 (.+)$",
+    [
+      0
+    ],
+    "模型價格參考更新於 {0}",
+    "Model pricing updated {0}",
+    "モデル価格参考更新日：{0}",
+    "Tarifs des modèles mis à jour le {0}",
+    "Precios de modelos actualizados el {0}"
+  ],
+  [
+    "^查看诊断包文件明细（(\\d+)）$",
+    [
+      0
+    ],
+    "檢視診斷包檔案明細（{0}）",
+    "View diagnostic files ({0})",
+    "診断パッケージ内のファイル明細を表示（{0}）",
+    "Voir les fichiers du diagnostic ({0})",
+    "Ver archivos del diagnóstico ({0})"
+  ],
+  [
+    "^查看开源组件许可（(\\d+)）$",
+    [
+      0
+    ],
+    "檢視開源元件授權（{0}）",
+    "View open-source licenses ({0})",
+    "オープンソースライセンスを表示（{0}）",
+    "Voir les licences open source ({0})",
+    "Ver licencias de código abierto ({0})"
   ]
 ]
