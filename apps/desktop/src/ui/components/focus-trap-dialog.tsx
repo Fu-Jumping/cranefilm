@@ -1,35 +1,74 @@
-import { useEffect, useRef, type MouseEventHandler, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, type MouseEventHandler, type ReactNode, type RefObject } from "react";
 
-import { isImeComposing } from "../lib/keyboard-guards.js";
+import { isImeComposing, type KeyboardEventLike } from "../lib/keyboard-guards.js";
+import { cn } from "../lib/utils.js";
 
-interface FocusTrapDialogProps {
+export interface FocusTrapDialogProps {
   label: string;
   onClose: () => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
   className?: string;
   testId?: string;
-  onMouseDown?: MouseEventHandler<HTMLDivElement>;
+  onMouseDown?: MouseEventHandler<HTMLElement>;
+  modal?: boolean;
+  closeOnBackdropClick?: boolean;
 }
 
 /** 当前打开的弹层栈：只有最上层弹层的 focusin 守卫生效，嵌套弹层之间不互相抢焦点。 */
 const trapStack: object[] = [];
 
+function hasStandaloneClass(className: string | undefined, token: string): boolean {
+  if (!className) return false;
+  return className.trim().split(/\s+/u).includes(token);
+}
+
 /**
- * 焦点闭环弹层（props 与 role/aria 语义保持不变）：
+ * 焦点闭环弹层：
+ * - 默认渲染原生 `<dialog>` 并通过 `showModal()` 进入浏览器 Top Layer（免 Portal，保留 LocaleBridge 翻译作用域）；
+ * - 显式传 `modal={false}` 或 `className` 含独立类名 `contents` 时保持非模态 `<div>` 渲染；
  * 1) 打开时焦点进到第一个可用控件；2) Tab / Shift+Tab 在弹层内循环；
- * 3) Esc 关闭；4) 卸载时把焦点还给触发入口或指定 returnFocusRef；
+ * 3) Esc / 原生 cancel 事件统一经由 `onClose`（受 IME 合成态与调用方异步/未保存守卫保护）；
+ * 4) 卸载时关闭 `<dialog>` 并把焦点还给触发入口或指定 returnFocusRef；
  * 5) focusin 守卫：焦点被脚本或外部控件挪出弹层时立刻拉回，避免程序化 focus 逃逸。
  */
-export function FocusTrapDialog({ label, onClose, returnFocusRef, children, className, testId, onMouseDown }: FocusTrapDialogProps) {
-  const dialogRef = useRef<HTMLDivElement | null>(null);
+export function FocusTrapDialog({
+  label,
+  onClose,
+  returnFocusRef,
+  children,
+  className,
+  testId,
+  onMouseDown,
+  modal = true,
+  closeOnBackdropClick = true,
+}: FocusTrapDialogProps) {
+  const isNonModal = modal === false || hasStandaloneClass(className, "contents");
+  const modalDialogRef = useRef<HTMLDialogElement | null>(null);
+  const inlineDialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   const priorFocusRef = useRef<HTMLElement | null>(null);
   onCloseRef.current = onClose;
-  useEffect(() => {
-    const dialog = dialogRef.current;
+
+  useLayoutEffect(() => {
+    const dialog: HTMLElement | null = isNonModal ? inlineDialogRef.current : modalDialogRef.current;
     if (!dialog) return;
+
     priorFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const nativeDialog = !isNonModal && dialog instanceof HTMLDialogElement ? dialog : null;
+    if (nativeDialog) {
+      if (typeof nativeDialog.showModal === "function") {
+        try {
+          if (!nativeDialog.open) nativeDialog.showModal();
+        } catch {
+          if (!nativeDialog.open) nativeDialog.setAttribute("open", "");
+        }
+      } else if (!nativeDialog.hasAttribute("open")) {
+        nativeDialog.setAttribute("open", "");
+      }
+    }
+
     const focusables = () => Array.from(dialog.querySelectorAll<HTMLElement>(
       "button, input, select, textarea, a[href], summary, video[controls], audio[controls], [contenteditable]:not([contenteditable='false']), [tabindex]",
     )).filter((element) => {
@@ -48,11 +87,13 @@ export function FocusTrapDialog({ label, onClose, returnFocusRef, children, clas
       }
       return true;
     });
+
     const token = {};
     trapStack.push(token);
     const isTopTrap = (): boolean => trapStack[trapStack.length - 1] === token;
     const firstFocusable = (): HTMLElement => focusables()[0] ?? dialog;
     firstFocusable().focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
       // 嵌套弹层时只有最上层响应键盘：否则一次 Esc 会同时关闭候选项和最外层抽屉。
       if (!isTopTrap()) return;
@@ -65,12 +106,23 @@ export function FocusTrapDialog({ label, onClose, returnFocusRef, children, clas
         return;
       }
       if (event.key !== "Tab") return;
-      const elements = focusables(); if (elements.length === 0) { event.preventDefault(); dialog.focus(); return; }
-      const first = elements[0]!; const last = elements[elements.length - 1]!;
+      const elements = focusables();
+      if (elements.length === 0) { event.preventDefault(); dialog.focus(); return; }
+      const first = elements[0]!;
+      const last = elements[elements.length - 1]!;
       if (!elements.includes(document.activeElement as HTMLElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
       else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
     };
+
+    const onCancel = (event: Event): void => {
+      // 始终拦截浏览器默认关闭，保证 React 状态与异步/未保存守卫是唯一事实来源。
+      event.preventDefault();
+      if (!isTopTrap()) return;
+      if (isImeComposing(event as unknown as KeyboardEventLike)) return;
+      onCloseRef.current();
+    };
+
     // focusin 守卫：焦点落到弹层之外（外部控件、body 或程序化 focus）时拉回首个可用控件。
     // 只有最上层弹层生效：嵌套弹层时外层不抢内层焦点；拉回自带 focusin 已被 isTopTrap 短路。
     const onFocusIn = (event: FocusEvent): void => {
@@ -79,14 +131,30 @@ export function FocusTrapDialog({ label, onClose, returnFocusRef, children, clas
       if (!(target instanceof Node) || dialog.contains(target)) return;
       firstFocusable().focus();
     };
+
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("focusin", onFocusIn);
+    nativeDialog?.addEventListener("cancel", onCancel);
+
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);
+      nativeDialog?.removeEventListener("cancel", onCancel);
       const wasTop = isTopTrap();
       const index = trapStack.indexOf(token);
       if (index >= 0) trapStack.splice(index, 1);
+      // 先退出 Top Layer，避免其余节点仍处于 inert 状态导致焦点归还失败。
+      if (nativeDialog) {
+        if (typeof nativeDialog.close === "function") {
+          try {
+            if (nativeDialog.open) nativeDialog.close();
+          } catch {
+            nativeDialog.removeAttribute("open");
+          }
+        } else {
+          nativeDialog.removeAttribute("open");
+        }
+      }
       // 只有关闭最上层弹层时才归还焦点：被下层关闭时不抢上层弹层的焦点；归还前确认节点仍在文档树内。
       if (wasTop) {
         const isRestorable = (el: HTMLElement | null | undefined): el is HTMLElement =>
@@ -106,6 +174,54 @@ export function FocusTrapDialog({ label, onClose, returnFocusRef, children, clas
         target?.focus();
       }
     };
-  }, [returnFocusRef]);
-  return <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} className={className} data-testid={testId} onMouseDown={onMouseDown}>{children}</div>;
+  }, [returnFocusRef, isNonModal]);
+
+  const handleModalMouseDown: MouseEventHandler<HTMLDialogElement> = (event) => {
+    onMouseDown?.(event);
+    if (!closeOnBackdropClick || event.defaultPrevented || event.button !== 0) return;
+    if (event.target !== event.currentTarget) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    if (
+      event.clientX < rect.left
+      || event.clientX > rect.right
+      || event.clientY < rect.top
+      || event.clientY > rect.bottom
+    ) {
+      onCloseRef.current();
+    }
+  };
+
+  if (isNonModal) {
+    return (
+      <div
+        ref={inlineDialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        className={className}
+        data-testid={testId}
+        onMouseDown={onMouseDown}
+      >
+        {children}
+      </div>
+    );
+  }
+
+  return (
+    <dialog
+      ref={modalDialogRef}
+      tabIndex={-1}
+      role="dialog"
+      aria-modal="true"
+      aria-label={label}
+      {...({ closedby: "closerequest" } as Record<string, string>)}
+      className={cn("avw-native-dialog", className)}
+      data-testid={testId}
+      onMouseDown={handleModalMouseDown}
+    >
+      {children}
+    </dialog>
+  );
 }

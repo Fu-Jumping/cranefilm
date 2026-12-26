@@ -1249,6 +1249,20 @@
   }
 }
 
+@media (max-height: 760px) {
+  .pg-overview .hero-band {
+    padding: 10px 16px;
+  }
+
+  .pg-overview .diag-band {
+    padding: 8px 14px;
+  }
+
+  .pg-overview .diag-band--compact {
+    padding: 6px 14px;
+  }
+}
+
 @container surface (inline-size < 740px) {
   .pg-overview .main-split {
     grid-template-columns: minmax(0, 1fr);

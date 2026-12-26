@@ -4,14 +4,14 @@
 // Strictly local offline tests; zero network calls; zero paid calls.
 import "@testing-library/jest-dom/vitest";
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FocusTrapDialog } from "../../src/ui/components/focus-trap-dialog.js";
 import { LocaleBridge } from "../../src/ui/components/locale-bridge.js";
-import { AVW_MODAL_ROOT_ID, ModalPortal } from "../../src/ui/components/modal-portal.js";
 import { resetLocaleForTests, setLocaleMode } from "../../src/ui/lib/i18n.js";
 import type {
   ExternalReviewBatchView,
@@ -132,14 +132,14 @@ afterEach(() => {
   }
 });
 
-describe("Wave D1b: U-087 (.app-surface stacking + LocaleBridge-scoped ModalPortal)", () => {
-  it("removes container containment from .app-surface while keeping sidebar z-index invariant intact", () => {
+describe("Wave D1b -> S4: U-087 (.app-surface container query + native <dialog> Top Layer inside LocaleBridge)", () => {
+  it("restores container query on .app-surface while keeping sidebar z-index invariant intact", () => {
     const shellCss = readFileSync(path.join(DESKTOP_ROOT, "src/ui/design/shell.css"), "utf8");
-    const surfaceBlock = shellCss.match(/\.app-surface\s*\{[^}]*\}/u)?.[0];
+    const surfaceBlock = shellCss.match(/(?:^|\n)\.app-surface\s*\{[^}]*\}/u)?.[0];
     expect(surfaceBlock).toBeDefined();
     const surfaceWithoutComments = surfaceBlock!.replace(/\/\*[\s\S]*?\*\//gu, "");
-    expect(surfaceWithoutComments).not.toMatch(/\bcontainer(?:-type)?\s*:/u);
-    expect(surfaceWithoutComments).not.toMatch(/\bcontain\s*:/u);
+    expect(surfaceWithoutComments).toMatch(/container-name:\s*surface;/u);
+    expect(surfaceWithoutComments).toMatch(/container-type:\s*inline-size;/u);
     const tokensCss = readFileSync(path.join(DESKTOP_ROOT, "src/ui/design/tokens.css"), "utf8");
     expect(shellCss).toMatch(/\.app-sidebar:has\(\.locale-picker__trigger\[aria-expanded="true"\]\)\s*\{\s*z-index:\s*var\(--z-sidebar-elevated\);/s);
     const elevatedZ = Number(tokensCss.match(/--z-sidebar-elevated:\s*(\d+);/u)?.[1]);
@@ -149,57 +149,41 @@ describe("Wave D1b: U-087 (.app-surface stacking + LocaleBridge-scoped ModalPort
     expect(elevatedZ).toBeLessThan(overlayZ);
   });
 
-  it("portals into #avw-modal-root inside LocaleBridge (preserving live translation) and falls back inline when absent", async () => {
-    // 1. Without #avw-modal-root: falls back inline inside container
-    const isolated = render(
-      <div data-testid="isolated-parent">
-        <ModalPortal>
-          <div data-testid="inline-modal">取消</div>
-        </ModalPortal>
-      </div>,
-    );
-    expect(isolated.container.querySelector('[data-testid="inline-modal"]')).not.toBeNull();
-    isolated.unmount();
-
-    // 2. With #avw-modal-root inside LocaleBridge: escapes .review-shell AND translates under en locale
+  it("renders FocusTrapDialog as native <dialog> inside LocaleBridge (escaping .review-shell via Top Layer while preserving live translation)", async () => {
     setLocaleMode("en");
-    const { container } = render(
+    render(
       <LocaleBridge>
         <div className="review-shell" data-testid="isolated-review-shell">
-          <ModalPortal>
-            <div data-testid="portaled-modal">
-              <button type="button">取消</button>
-            </div>
-          </ModalPortal>
+          <FocusTrapDialog label="替换所选" onClose={vi.fn()} testId="native-dialog-in-bridge">
+            <button type="button">取消</button>
+          </FocusTrapDialog>
         </div>
-        <div id={AVW_MODAL_ROOT_ID} data-avw-modal-root="" />
       </LocaleBridge>,
     );
 
-    const modalRoot = container.querySelector(`[data-avw-modal-root]`);
-    const reviewShell = screen.getByTestId("isolated-review-shell");
+    const dialog = screen.getByTestId("native-dialog-in-bridge");
+    expect(dialog.tagName).toBe("DIALOG");
+    expect(dialog).toHaveAttribute("role", "dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveAttribute("open");
+    expect(dialog).toHaveAttribute("closedby", "closerequest");
+    expect(screen.getByTestId("isolated-review-shell").contains(dialog)).toBe(true);
     await waitFor(() => {
-      const portaled = screen.getByTestId("portaled-modal");
-      expect(modalRoot?.contains(portaled)).toBe(true);
-      expect(reviewShell.contains(portaled)).toBe(false);
-    });
-    await waitFor(() => {
-      expect(screen.getByTestId("portaled-modal")).toHaveTextContent("Cancel");
+      expect(dialog).toHaveTextContent("Cancel");
     });
   });
 
-  it("mounts #avw-modal-root inside LocaleBridge in app.tsx and portals ProposalReviewCard modal", () => {
+  it("removes #avw-modal-root from app.tsx, removes ModalPortal from proposal-review-card.tsx, and deletes modal-portal.tsx", () => {
     const appTsx = readFileSync(path.join(DESKTOP_ROOT, "src/ui/app.tsx"), "utf8");
-    expect(appTsx).toContain("AVW_MODAL_ROOT_ID");
-    expect(appTsx).toContain("data-avw-modal-root");
-    const portalIdx = appTsx.indexOf("data-avw-modal-root");
-    const closeBridgeIdx = appTsx.lastIndexOf("</LocaleBridge>");
-    expect(portalIdx).toBeGreaterThan(-1);
-    expect(portalIdx).toBeLessThan(closeBridgeIdx);
+    expect(appTsx).not.toContain("AVW_MODAL_ROOT_ID");
+    expect(appTsx).not.toContain("avw-modal-root");
+    expect(appTsx).not.toContain("data-avw-modal-root");
 
     const proposalCardTsx = readFileSync(path.join(DESKTOP_ROOT, "src/ui/pages/review/proposal-review-card.tsx"), "utf8");
-    expect(proposalCardTsx).toContain("<ModalPortal>");
-    expect(proposalCardTsx).toContain("</ModalPortal>");
+    expect(proposalCardTsx).not.toContain("ModalPortal");
+    expect(proposalCardTsx).toContain("<FocusTrapDialog");
+
+    expect(existsSync(path.join(DESKTOP_ROOT, "src/ui/components/modal-portal.tsx"))).toBe(false);
   });
 });
 

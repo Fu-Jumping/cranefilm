@@ -1636,8 +1636,8 @@
 .start-modal {
   display: flex;
   flex-direction: column;
-  width: min(30rem, 100%);
-  max-height: calc(100dvh - 64px);
+  width: min(32rem, 100%);
+  max-height: calc(100dvh - 48px);
   border: 0;
   border-radius: 14px;
   background: var(--wb-panel);
@@ -1650,7 +1650,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 1.25rem;
+  padding: 0.8rem 1.2rem;
   background: var(--wb-panel-head);
 }
 .start-modal__title { margin: 0; font-size: 15.5px; font-weight: 600; color: var(--wb-ink); }
@@ -1676,10 +1676,11 @@
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: var(--space-6, 24px);
-  padding: 1.25rem;
+  gap: 14px;
+  padding: 0.95rem 1.2rem;
 }
-.start-field { display: flex; flex-direction: column; gap: .45rem; }
+.start-field { display: flex; flex-direction: column; gap: 5px; }
+.start-modal .start-input { height: 34px; }
 .start-field__label { font-size: 13px; font-weight: 700; color: var(--wb-ink); }
 .start-field__hint { margin: 0; font-size: 12px; line-height: 1.45; color: var(--wb-ink-3); }
 .start-mode-grid {
@@ -1700,7 +1701,7 @@
   align-items: center;
   justify-content: center;
   gap: .4rem;
-  height: 36px;
+  height: 32px;
   padding: 0 .65rem;
   border: 0;
   border-radius: 7px;
@@ -1760,7 +1761,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: .6rem;
-  padding: .9rem 1.25rem;
+  padding: 0.75rem 1.2rem;
   background: var(--wb-panel-head);
 }
 .start-modal__submit {

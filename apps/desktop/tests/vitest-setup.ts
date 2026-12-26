@@ -80,4 +80,52 @@ if (typeof window !== "undefined") {
       writable: true,
     });
   }
+
+  if (typeof HTMLDialogElement !== "undefined") {
+    const dialogProto = HTMLDialogElement.prototype;
+    if (typeof dialogProto.showModal !== "function") {
+      Object.defineProperty(dialogProto, "showModal", {
+        value: function showModal(this: HTMLDialogElement) {
+          this.setAttribute("open", "");
+        },
+        configurable: true,
+        writable: true,
+      });
+    }
+    if (typeof dialogProto.close !== "function") {
+      Object.defineProperty(dialogProto, "close", {
+        value: function close(this: HTMLDialogElement) {
+          this.removeAttribute("open");
+        },
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+
+  if (typeof window.PointerEvent === "undefined") {
+    class PointerEventPolyfill extends MouseEvent {
+      readonly pointerId: number;
+      readonly pointerType: string;
+      readonly isPrimary: boolean;
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 0;
+        this.pointerType = init.pointerType ?? "";
+        this.isPrimary = init.isPrimary ?? false;
+      }
+    }
+    Object.defineProperty(window, "PointerEvent", {
+      value: PointerEventPolyfill,
+      configurable: true,
+      writable: true,
+    });
+    if (typeof globalThis.PointerEvent === "undefined") {
+      Object.defineProperty(globalThis, "PointerEvent", {
+        value: PointerEventPolyfill,
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
 }

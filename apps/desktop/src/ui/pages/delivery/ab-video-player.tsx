@@ -19,7 +19,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { useT } from "../../lib/i18n.js";
 import { USER_TEXT_ATTR, UserText } from "../../components/user-text.js";
-import { isImeComposing } from "../../lib/keyboard-guards.js";
+import { isImeComposing, type KeyboardEventLike } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { navigate } from "../../lib/router.js";
 import { cn } from "../../lib/utils.js";
@@ -151,7 +151,8 @@ export function AbVideoPlayer({
   const [failedMediaUrls, setFailedMediaUrls] = useState<Set<string>>(() => new Set());
   const [mediaRetryCounts, setMediaRetryCounts] = useState<Record<string, number>>({});
   const lightboxTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const lightboxDialogRef = useRef<HTMLDivElement | null>(null);
+  const lightboxDialogRef = useRef<HTMLDialogElement | null>(null);
+  const lightboxPriorFocusRef = useRef<HTMLElement | null>(null);
   const windowsRef = useRef(windows);
   windowsRef.current = windows;
   const audioSyncParamsRef = useRef({
@@ -252,12 +253,41 @@ export function AbVideoPlayer({
     });
   }, []);
 
-  // 灯箱全屏态下保持同一 DOM 树不卸载 <video>，以 effect 维护焦点闭环、Esc 关闭与焦点归还。
+  // 灯箱全屏态：Top Layer 开合放在 useLayoutEffect 防闪屏，焦点闭环与归还放在 useEffect（晚于 React commit 收尾，防止焦点回弹）。
+  useLayoutEffect(() => {
+    if (!lightboxOpen) return;
+    const dialog = lightboxDialogRef.current;
+    if (!dialog) return;
+    lightboxPriorFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialog.style.display = "";
+    if (typeof dialog.showModal === "function") {
+      try {
+        if (!dialog.open) dialog.showModal();
+      } catch {
+        if (!dialog.open) dialog.setAttribute("open", "");
+      }
+    } else if (!dialog.hasAttribute("open")) {
+      dialog.setAttribute("open", "");
+    }
+    return () => {
+      if (typeof dialog.close === "function") {
+        try {
+          if (dialog.open) dialog.close();
+        } catch {
+          dialog.removeAttribute("open");
+        }
+      } else {
+        dialog.removeAttribute("open");
+      }
+      dialog.style.display = "contents";
+    };
+  }, [lightboxOpen]);
+
   useEffect(() => {
     if (!lightboxOpen) return;
     const dialog = lightboxDialogRef.current;
     if (!dialog) return;
-    const priorFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const priorFocus = lightboxPriorFocusRef.current;
     const focusables = () =>
       Array.from(
         dialog.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], summary, [tabindex]"),
@@ -308,6 +338,11 @@ export function AbVideoPlayer({
         first.focus();
       }
     };
+    const onCancel = (event: Event): void => {
+      event.preventDefault();
+      if (isImeComposing(event as unknown as KeyboardEventLike)) return;
+      setLightboxOpen(false);
+    };
     const onFocusIn = (event: FocusEvent): void => {
       const target = event.target;
       if (!(target instanceof Node) || dialog.contains(target)) return;
@@ -315,9 +350,11 @@ export function AbVideoPlayer({
     };
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("focusin", onFocusIn);
+    dialog.addEventListener("cancel", onCancel);
     return () => {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);
+      dialog.removeEventListener("cancel", onCancel);
       const isRestorable = (el: HTMLElement | null | undefined): el is HTMLElement =>
         Boolean(
           el &&
@@ -1146,17 +1183,36 @@ export function AbVideoPlayer({
           : undefined
       }
     >
-      <div
+      <dialog
         aria-label={lightboxOpen ? "成片实时预演" : undefined}
         aria-modal={lightboxOpen ? "true" : undefined}
-        className={lightboxOpen ? "wb-dialog prod-player-lightbox p-3 flex flex-col gap-2" : "contents"}
+        className={lightboxOpen ? "avw-native-dialog wb-dialog prod-player-lightbox p-3 flex flex-col gap-2" : "prod-player-inline"}
         data-testid={lightboxOpen ? "player-lightbox-dialog" : undefined}
+        style={lightboxOpen ? undefined : { display: "contents" }}
+        onMouseDown={
+          lightboxOpen
+            ? (event) => {
+                if (event.button !== 0 || event.target !== event.currentTarget) return;
+                const rect = event.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+                if (
+                  event.clientX < rect.left ||
+                  event.clientX > rect.right ||
+                  event.clientY < rect.top ||
+                  event.clientY > rect.bottom
+                ) {
+                  setLightboxOpen(false);
+                }
+              }
+            : undefined
+        }
         ref={lightboxDialogRef}
         role={lightboxOpen ? "dialog" : undefined}
         tabIndex={lightboxOpen ? -1 : undefined}
+        {...(lightboxOpen ? ({ closedby: "closerequest" } as Record<string, string>) : {})}
       >
         {playerBody}
-      </div>
+      </dialog>
     </section>
   );
 }

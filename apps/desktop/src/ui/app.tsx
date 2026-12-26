@@ -8,7 +8,6 @@ import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type
 import { CommandPalette } from "./components/command-palette.js";
 import { GenerationExtensionHost } from "./components/extensions/generation-extension-provider.js";
 import { LocaleBridge } from "./components/locale-bridge.js";
-import { AVW_MODAL_ROOT_ID } from "./components/modal-portal.js";
 import { OpenProjectShell, ProjectShell } from "./components/project-navigation.js";
 import { ErrorBoundary } from "./components/ui/error-boundary.js";
 import { cancelAllRefPulses, clearPendingRefJump } from "./components/ui/ref-pulse.js";
@@ -429,7 +428,6 @@ export function App({ loadDocuments }: { loadDocuments?: DocumentLoader } = {}) 
           </Suspense>
         </ErrorBoundary>
       )}
-      <div id={AVW_MODAL_ROOT_ID} data-avw-modal-root="" />
       <CommandPalette />
     </LocaleBridge>
   );

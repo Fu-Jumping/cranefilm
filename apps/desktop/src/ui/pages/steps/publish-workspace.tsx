@@ -2143,7 +2143,7 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
             </div>
           </div>
 
-          <div className="pub-preview-body">
+          <div className={cn("pub-preview-body", isLandscapePreview && "is-landscape")}>
             <div
               className={`pub-phone-shell ${isLandscapePreview ? "is-landscape" : "is-portrait"}`}
               data-orientation={isLandscapePreview ? "landscape" : "portrait"}
@@ -2171,24 +2171,49 @@ export function PublishWorkspace({ projectRoot }: { projectRoot: string }) {
                   )}
                 </div>
 
-                <div className="flex items-end justify-between gap-2">
-                  <div className="pub-phone-meta flex-1 min-w-0">
-                    <p className="text-[11.5px] font-semibold leading-snug line-clamp-2">{previewTitleText ? <UserText>{previewTitleText}</UserText> : "主标题"}</p>
-                    <p className="text-[11px] opacity-80 line-clamp-2">{effectiveCopy.body ? <UserText>{effectiveCopy.body}</UserText> : "正文简介"}</p>
-                    {effectiveCopy.tags.length > 0 && (
-                      <UserText as="p" className="text-[11px] text-cyan-300 truncate">
-                        {effectiveCopy.tags.slice(0, 4).map((t) => `#${t.replace(/^#+/u, "")}`).join(" ")}
-                      </UserText>
-                    )}
+                {!isLandscapePreview && (
+                  <div className="flex items-end justify-between gap-2">
+                    <div className="pub-phone-meta flex-1 min-w-0">
+                      <p className="text-[11.5px] font-semibold leading-snug line-clamp-2">{previewTitleText ? <UserText>{previewTitleText}</UserText> : "主标题"}</p>
+                      <p className="text-[11px] opacity-80 line-clamp-2">{effectiveCopy.body ? <UserText>{effectiveCopy.body}</UserText> : "正文简介"}</p>
+                      {effectiveCopy.tags.length > 0 && (
+                        <UserText as="p" className="text-[11px] text-cyan-300 truncate">
+                          {effectiveCopy.tags.slice(0, 4).map((t) => `#${t.replace(/^#+/u, "")}`).join(" ")}
+                        </UserText>
+                      )}
+                    </div>
+                    <div className="flex flex-col items-center gap-2 pb-1 text-[11px] opacity-85 shrink-0">
+                      <Heart size={14} />
+                      <MessageCircle size={14} />
+                      <Star size={14} />
+                    </div>
                   </div>
-                  <div className="flex flex-col items-center gap-2 pb-1 text-[11px] opacity-85 shrink-0">
-                    <Heart size={14} />
-                    <MessageCircle size={14} />
-                    <Star size={14} />
-                  </div>
-                </div>
+                )}
               </div>
             </div>
+
+            {isLandscapePreview && (
+              <div className="pub-landscape-meta-card" data-testid="publish-landscape-meta-card">
+                <div className="pub-landscape-meta-copy">
+                  <p className="text-[12px] font-semibold leading-snug line-clamp-2 text-[var(--wb-ink)]">
+                    {previewTitleText ? <UserText>{previewTitleText}</UserText> : "主标题"}
+                  </p>
+                  <p className="text-[11px] leading-relaxed line-clamp-3 text-[var(--wb-ink-2)]">
+                    {effectiveCopy.body ? <UserText>{effectiveCopy.body}</UserText> : "正文简介"}
+                  </p>
+                  {effectiveCopy.tags.length > 0 && (
+                    <UserText as="p" className="text-[11px] text-[var(--wb-accent)] truncate">
+                      {effectiveCopy.tags.slice(0, 4).map((t) => `#${t.replace(/^#+/u, "")}`).join(" ")}
+                    </UserText>
+                  )}
+                </div>
+                <div className="pub-landscape-meta-actions" aria-hidden="true">
+                  <Heart size={14} />
+                  <MessageCircle size={14} />
+                  <Star size={14} />
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="pub-preview-dots" data-testid="publish-completion-dots">

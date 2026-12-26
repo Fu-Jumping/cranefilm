@@ -10056,6 +10056,17 @@
     "Precios de modelos actualizados el {0}"
   ],
   [
+    "^查看明细（(\\d+)）$",
+    [
+      0
+    ],
+    "檢視明細（{0}）",
+    "View details ({0})",
+    "明細を表示（{0}）",
+    "Voir les détails ({0})",
+    "Ver detalles ({0})"
+  ],
+  [
     "^查看诊断包文件明细（(\\d+)）$",
     [
       0

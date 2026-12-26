@@ -1061,11 +1061,11 @@ describe("R2 UI 加固 · P2 回归", () => {
       />,
     );
     const divider = screen.getByTestId("split-pane-divider");
-    fireEvent.mouseDown(divider, { clientX: 500 });
-    fireEvent.mouseMove(window, { clientX: 460 });
+    fireEvent.pointerDown(divider, { clientX: 500, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 460, pointerId: 1 });
     expect(divider).toHaveAttribute("aria-valuenow", "460");
     fireEvent.blur(window);
-    fireEvent.mouseMove(window, { clientX: 400 });
+    fireEvent.pointerMove(window, { clientX: 400, pointerId: 1 });
     expect(divider).toHaveAttribute("aria-valuenow", "460");
 
     cleanup();

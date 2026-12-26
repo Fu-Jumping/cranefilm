@@ -105,6 +105,10 @@ const WRITE_MODE_CN_LABELS: Record<string, string> = {
   direct: "直写档",
 };
 
+function isCompactDiagViewport(): boolean {
+  return typeof window !== "undefined" && (window.innerHeight <= 760 || window.innerWidth <= 980);
+}
+
 /** 待办语义标签：把聚合器三类 kind 细化为「改词 / 同步 / 选片 / 缺图 / 缺视频 / 画面」。 */
 function todoTag(todo: OverviewTodoItem): { text: string; tone: "proposal" | "media" | "missing" | "sync" } {
   const route = todo.route;
@@ -215,6 +219,17 @@ export function OverviewPage() {
   const [highlightedShotId, setHighlightedShotId] = useState<string | null>(null);
   const [healthDialogOpen, setHealthDialogOpen] = useState(false);
   const [diagExpanded, setDiagExpanded] = useState(false);
+  const [compactViewport, setCompactViewport] = useState<boolean>(isCompactDiagViewport);
+  const [compactDiagOpen, setCompactDiagOpen] = useState(false);
+
+  useEffect(() => {
+    const syncViewport = (): void => {
+      setCompactViewport(isCompactDiagViewport());
+    };
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    return () => window.removeEventListener("resize", syncViewport);
+  }, []);
 
   const shotRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const healthBadgeRef = useRef<HTMLButtonElement | null>(null);
@@ -250,6 +265,7 @@ export function OverviewPage() {
     setHealth(null);
     setHealthDialogOpen(false);
     setDiagExpanded(false);
+    setCompactDiagOpen(false);
     setTodoFilter("all");
     setError(null);
     setLoading(true);
@@ -517,6 +533,9 @@ export function OverviewPage() {
   const visibleDiagRows = diagExpanded ? allDiagRows : allDiagRows.slice(0, 3);
   const hiddenDiagCount = Math.max(0, allDiagRows.length - visibleDiagRows.length);
 
+  const diagCompactCollapsed = compactViewport && diagTotal > 0 && !compactDiagOpen;
+  const diagPanelCompact = diagTotal === 0 || diagCompactCollapsed;
+
   return (
     <section className="pg-overview" data-testid="overview-page">
       <div className="ws-toolbar">
@@ -711,7 +730,7 @@ export function OverviewPage() {
 
         {diag.visible && (
           <section
-            className={`diag-band ${diagTotal === 0 ? "diag-band--compact" : ""}`}
+            className={`diag-band ${diagPanelCompact ? "diag-band--compact" : ""}`}
             aria-label="项目体检"
             data-testid="overview-diagnostics-panel"
           >
@@ -732,6 +751,17 @@ export function OverviewPage() {
                 )}
               </div>
               <div className="diag-band__actions">
+                {compactViewport && diagTotal > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft diag-compact-toggle"
+                    data-testid="overview-diagnostics-compact-toggle"
+                    aria-expanded={compactDiagOpen}
+                    onClick={() => setCompactDiagOpen((prev) => !prev)}
+                  >
+                    {compactDiagOpen ? "收起明细" : `查看明细（${diagTotal}）`}
+                  </button>
+                )}
                 {dashboard.workflowProfile && (
                   <button
                     type="button"
@@ -755,7 +785,7 @@ export function OverviewPage() {
                 )}
               </div>
             </div>
-            {diagTotal > 0 && (
+            {diagTotal > 0 && !diagCompactCollapsed && (
               <div className="diag-list" data-testid="overview-diagnostics-list">
                 {visibleDiagRows.map((row) => {
                   const jumpLabel = diagnosticJumpLabel(row.item.route, row.item.shotId);

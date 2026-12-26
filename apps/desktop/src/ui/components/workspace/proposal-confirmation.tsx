@@ -145,7 +145,7 @@ export function ProposalConfirmation({
         return <Button key={group.key} size="sm" variant="outline" data-testid={`proposal-group-check-${group.key}`} onClick={() => all ? onReplace([...checked].filter((id) => !ids.includes(id))) : chooseScope(`镜头组 ${group.label}（提案 ${detail.record.id}）`, paths)}>{all ? "取消本组" : "全选本组"} · {group.label}</Button>;
       })}
     </div>}
-    {whole && <FocusTrapDialog label="替换所选" onClose={() => setWhole(null)} className="border rounded-md p-3">
+    {whole && <FocusTrapDialog label="替换所选" onClose={() => setWhole(null)} className="border rounded-md p-3" modal={false}>
       <p>{whole.label}，v{detail.record.version}，{whole.files} 个文件、{whole.count} 处改动。将替换该范围内已有选择，范围外保留。</p>
       <div className="flex gap-2 mt-2"><Button size="sm" onClick={() => { onReplace(whole.ids); setWhole(null); }}>确认替换</Button><Button size="sm" variant="outline" onClick={() => setWhole(null)}>取消</Button></div>
     </FocusTrapDialog>}

@@ -93,15 +93,15 @@ describe("可折叠双栏容器", () => {
     const panel = screen.getByTestId("split-pane-panel");
 
     // 初始 440px；向左拖 100px → 540 超上限，钳到 520。
-    fireEvent.mouseDown(divider, { clientX: 1000 });
-    fireEvent.mouseMove(window, { clientX: 900 });
-    fireEvent.mouseUp(window);
+    fireEvent.pointerDown(divider, { clientX: 1000, button: 0, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 900, pointerId: 1 });
+    fireEvent.pointerUp(window, { pointerId: 1 });
     expect(panel.style.getPropertyValue("--split-pane-right-width")).toBe("520px");
 
     // 再向右拖 150px → 370 低于下限，钳到 380。
-    fireEvent.mouseDown(divider, { clientX: 1000 });
-    fireEvent.mouseMove(window, { clientX: 1150 });
-    fireEvent.mouseUp(window);
+    fireEvent.pointerDown(divider, { clientX: 1000, button: 0, pointerId: 2 });
+    fireEvent.pointerMove(window, { clientX: 1150, pointerId: 2 });
+    fireEvent.pointerUp(window, { pointerId: 2 });
     expect(panel.style.getPropertyValue("--split-pane-right-width")).toBe("380px");
   });
 

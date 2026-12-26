@@ -108,7 +108,7 @@
 
 .settings-body {
   display: grid;
-  grid-template-columns: 10rem minmax(0, 1fr);
+  grid-template-columns: 11.75rem minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -136,6 +136,7 @@
   color: var(--wb-ink-2);
   font-size: 13px;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
 }

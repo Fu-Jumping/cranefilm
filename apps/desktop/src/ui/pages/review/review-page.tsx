@@ -2021,6 +2021,7 @@ export function ReviewPage() {
                 onClose={() => setQueueDrawerOpen(false)}
                 returnFocusRef={queueToggleBtnRef}
                 className="contents"
+                modal={false}
               >
                 {queueContent}
               </FocusTrapDialog>
@@ -2522,6 +2523,7 @@ export function ReviewPage() {
                 onClose={() => setPeekDrawerOpen(false)}
                 returnFocusRef={peekToggleBtnRef}
                 className="contents"
+                modal={false}
               >
                 {peekContent}
               </FocusTrapDialog>

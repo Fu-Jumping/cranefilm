@@ -2146,6 +2146,40 @@ html[data-theme="light"] .prod-tl-sub-clip.is-selected,
   gap: 10px;
 }
 
+.pub-preview-body.is-landscape {
+  justify-content: flex-start;
+  align-items: stretch;
+}
+
+.pub-landscape-meta-card {
+  inline-size: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--wb-hairline-strong);
+  background: var(--wb-panel-2);
+  color: var(--wb-ink);
+  text-align: left;
+}
+
+.pub-landscape-meta-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+.pub-landscape-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-top: 6px;
+  border-top: 1px solid var(--wb-hairline);
+  color: var(--wb-ink-2);
+}
+
 .pub-phone-shell {
   position: relative;
   inline-size: 236px;
@@ -2243,6 +2277,11 @@ html[data-theme="light"] .prod-tl-sub-clip.is-selected,
   background: var(--wb-panel);
   color: var(--wb-ink);
   box-shadow: 0 24px 60px rgb(0 0 0 / 0.45);
+}
+
+/* 内联态原生 <dialog> 透明透传，确保切换灯箱时不卸载 <video> 节点 */
+dialog.prod-player-inline:not([open]) {
+  display: contents;
 }
 
 /* 第 6 步播放器灯箱宽屏尺寸（高特异性覆盖 .wb-modal-backdrop .wb-dialog 的 680px 上限） */

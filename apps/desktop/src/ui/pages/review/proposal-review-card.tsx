@@ -13,7 +13,6 @@ import {
   type ProposalConfirmationReceipt,
 } from "../../components/workspace/proposal-confirmation.js";
 import { FocusTrapDialog } from "../../components/focus-trap-dialog.js";
-import { ModalPortal } from "../../components/modal-portal.js";
 import { UserText } from "../../components/user-text.js";
 import { ApiError, desktopClient } from "../../lib/api-client.js";
 import { recordCompletion } from "../../lib/completion-store.js";
@@ -1163,42 +1162,40 @@ export function ProposalReviewCard({
           )}
 
           {wholeConfirm && (
-            <ModalPortal>
-              <div
-                className="wb-modal-backdrop"
-                onMouseDown={(event) => {
-                  if (event.target === event.currentTarget) setWholeConfirm(null);
-                }}
-                role="presentation"
-              >
-                <FocusTrapDialog label="替换所选" onClose={() => setWholeConfirm(null)} className="wb-dialog">
-                  <div className="wb-dialog-head">
-                    <h2 className="wb-dialog-title">替换所选</h2>
-                  </div>
-                  <div className="wb-dialog-body">
-                    <p>
-                      {wholeConfirm.label}，v{detail.record.version}，{wholeConfirm.files} 个文件、{wholeConfirm.count} 处改动。
-                      将替换该范围内已有选择，范围外保留。
-                    </p>
-                  </div>
-                  <div className="wb-dialog-foot">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={() => {
-                        replaceSelection(wholeConfirm.ids);
-                        setWholeConfirm(null);
-                      }}
-                    >
-                      确认替换
-                    </button>
-                    <button type="button" className="btn btn-sm btn-soft" onClick={() => setWholeConfirm(null)}>
-                      取消
-                    </button>
-                  </div>
-                </FocusTrapDialog>
-              </div>
-            </ModalPortal>
+            <div
+              className="wb-modal-backdrop"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) setWholeConfirm(null);
+              }}
+              role="presentation"
+            >
+              <FocusTrapDialog label="替换所选" onClose={() => setWholeConfirm(null)} className="wb-dialog">
+                <div className="wb-dialog-head">
+                  <h2 className="wb-dialog-title">替换所选</h2>
+                </div>
+                <div className="wb-dialog-body">
+                  <p>
+                    {wholeConfirm.label}，v{detail.record.version}，{wholeConfirm.files} 个文件、{wholeConfirm.count} 处改动。
+                    将替换该范围内已有选择，范围外保留。
+                  </p>
+                </div>
+                <div className="wb-dialog-foot">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      replaceSelection(wholeConfirm.ids);
+                      setWholeConfirm(null);
+                    }}
+                  >
+                    确认替换
+                  </button>
+                  <button type="button" className="btn btn-sm btn-soft" onClick={() => setWholeConfirm(null)}>
+                    取消
+                  </button>
+                </div>
+              </FocusTrapDialog>
+            </div>
           )}
         </div>
       </div>

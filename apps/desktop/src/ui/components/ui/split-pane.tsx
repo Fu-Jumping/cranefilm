@@ -43,7 +43,12 @@ export function SplitPane({
   rightClassName,
 }: SplitPaneProps) {
   const [rightWidth, setRightWidth] = useState(() => Math.min(maxRightWidth, Math.max(minRightWidth, initialRightWidth)));
-  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    captureEl: HTMLDivElement | null;
+  } | null>(null);
   const cleanupDragRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => {
@@ -56,30 +61,54 @@ export function SplitPane({
     }
   }, [collapsed]);
 
-  /** 手柄拖拽：右栏在左侧，向左拖 = 加宽；全程钳制在 [min, max]。 */
+  /** 手柄拖拽（Pointer Events + setPointerCapture）：右栏在左侧，向左拖 = 加宽；全程钳制在 [min, max]。 */
   const beginDrag = useCallback(
-    (down: React.MouseEvent) => {
+    (down: React.PointerEvent<HTMLDivElement>) => {
       if (down.button !== 0) return;
       down.preventDefault();
       cleanupDragRef.current?.();
-      dragRef.current = { startX: down.clientX, startWidth: rightWidth };
-      const onMove = (move: MouseEvent): void => {
+      const captureEl = down.currentTarget;
+      const pointerId = down.pointerId;
+      try {
+        captureEl.setPointerCapture?.(pointerId);
+      } catch {
+        // jsdom 或节点脱离文档时忽略捕获异常，仍由 window 监听兜底。
+      }
+      dragRef.current = { pointerId, startX: down.clientX, startWidth: rightWidth, captureEl };
+      const onMove = (move: PointerEvent): void => {
         const start = dragRef.current;
-        if (start === null) return;
+        if (start === null || move.pointerId !== start.pointerId) return;
         setRightWidth(Math.min(maxRightWidth, Math.max(minRightWidth, start.startWidth + (start.startX - move.clientX))));
       };
+      const onEnd = (end: PointerEvent): void => {
+        const start = dragRef.current;
+        if (start === null || end.pointerId !== start.pointerId) return;
+        cleanup();
+      };
       const cleanup = (): void => {
+        const start = dragRef.current;
         dragRef.current = null;
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", cleanup);
+        if (start?.captureEl) {
+          try {
+            if (start.captureEl.hasPointerCapture?.(start.pointerId)) {
+              start.captureEl.releasePointerCapture?.(start.pointerId);
+            }
+          } catch {
+            // 忽略释放异常
+          }
+        }
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onEnd);
+        window.removeEventListener("pointercancel", onEnd);
         window.removeEventListener("blur", cleanup);
         if (cleanupDragRef.current === cleanup) {
           cleanupDragRef.current = null;
         }
       };
       cleanupDragRef.current = cleanup;
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", cleanup);
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
       window.addEventListener("blur", cleanup);
     },
     [rightWidth, minRightWidth, maxRightWidth],
@@ -119,10 +148,15 @@ export function SplitPane({
             aria-valuemax={maxRightWidth}
             tabIndex={0}
             data-testid="split-pane-divider"
-            onMouseDown={beginDrag}
+            onPointerDown={beginDrag}
+            onLostPointerCapture={(event) => {
+              if (dragRef.current && event.pointerId === dragRef.current.pointerId) {
+                cleanupDragRef.current?.();
+              }
+            }}
             onDoubleClick={() => onCollapsedChange?.(true)}
             onKeyDown={handleDividerKeyDown}
-            className="border-border hover:bg-primary relative z-10 hidden w-px shrink-0 cursor-col-resize border-l bg-transparent transition-colors hover:transition-none outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring xl:block"
+            className="border-border hover:bg-primary relative z-10 hidden w-px shrink-0 cursor-col-resize touch-none border-l bg-transparent transition-colors hover:transition-none outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring xl:block"
           >
             {/* 隐形 8px 抓取边距：命中区扩到缝两侧各 3.5px */}
             <span aria-hidden className="absolute inset-y-0 -left-[3.5px] -right-[3.5px]" />

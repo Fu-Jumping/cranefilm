@@ -969,8 +969,8 @@ describe("Round 5 Track B UI 加固回归", () => {
       <SplitPane left={<div>左</div>} right={<div>右</div>} collapsed={false} initialRightWidth={420} />,
     );
     const divider = screen.getByTestId("split-pane-divider");
-    fireEvent.mouseDown(divider, { clientX: 500, button: 2 });
-    fireEvent.mouseMove(window, { clientX: 440 });
+    fireEvent.pointerDown(divider, { clientX: 500, button: 2, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 440, pointerId: 1 });
     expect(divider).toHaveAttribute("aria-valuenow", "420");
     splitView.unmount();
 
