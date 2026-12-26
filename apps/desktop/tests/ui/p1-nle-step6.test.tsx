@@ -252,7 +252,7 @@ describe("U-088 · Step 6 导出预检策略同步、失败闭环禁导与按树
       ]),
     });
 
-    render(<SequencePage initialRoughCutEnabled />);
+    render(<SequencePage initialRoughCutEnabled params={{ view: "delivery" }} />);
     await waitFor(() => expect(preflightBodies.length).toBeGreaterThanOrEqual(1));
     expect(preflightBodies[0]).toMatchObject({ missingStrategy: "still-placeholder", burnSubtitles: true });
 
@@ -318,7 +318,7 @@ describe("U-088 · Step 6 导出预检策略同步、失败闭环禁导与按树
       ]),
     });
 
-    render(<SequencePage />);
+    render(<SequencePage params={{ view: "delivery" }} />);
     const quickBtn = await screen.findByTestId("sequence-populate-export");
     fireEvent.click(quickBtn);
 
@@ -380,7 +380,7 @@ describe("U-089 · Step 6 自动保存在途不锁 canEdit，并发编辑保留�
     expect(screen.getByTestId("segment-note")).not.toBeDisabled();
     expect(screen.getByTestId("sequence-undo")).not.toBeDisabled();
     expect(screen.getByTestId("sequence-save")).toBeDisabled();
-    expect(screen.getByTestId("export-trigger")).toBeDisabled();
+    expect(screen.getByTestId("step6-export-status-light")).toHaveAttribute("data-tone", "accent");
 
     // 在途并发编辑 2：继续把出点改为 3
     fireEvent.change(trimEndInput, { target: { value: "3" } });
@@ -405,7 +405,7 @@ describe("U-089 · Step 6 自动保存在途不锁 canEdit，并发编辑保留�
     expect(putCalls).toHaveLength(2);
     expect(putCalls[1]!.expectedSequenceFingerprint).toBe("b".repeat(64));
     expect(putCalls[1]!.usages[0]!.trimEndSeconds).toBe(3);
-    expect(screen.getByTestId("export-trigger")).toBeDisabled();
+    expect(screen.getByTestId("step6-export-status-light")).toHaveAttribute("data-tone", "accent");
 
     // 回包 PUT #2 后保存态回到 idle
     await act(async () => {

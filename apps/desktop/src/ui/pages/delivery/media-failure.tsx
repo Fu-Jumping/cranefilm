@@ -39,13 +39,31 @@ const copy: Record<MediaFailureKind, MediaFailureCopy> = {
  * 媒体失败条：六类共用同一外壳（data-kind 区分），操作文案「重试读取」「定位镜头」保持精确；
  * 素材未通过审核时另给「去审核」（只读跳转，不改变任何事实）。
  */
-export function MediaFailure({ kind, technical, onRetry, onLocate, onReview }: { kind: MediaFailureKind; technical?: string; onRetry: () => void; onLocate: () => void; /** 审核拒绝时的「去审核」：调用方给带镜头定位的跳转，缺省只回审核页。 */ onReview?: () => void }) {
+export function MediaFailure({
+  kind,
+  technical,
+  onRetry,
+  onLocate,
+  onReview,
+  retryTestId,
+  className,
+}: {
+  kind: MediaFailureKind;
+  technical?: string;
+  onRetry: () => void;
+  onLocate: () => void;
+  /** 审核拒绝时的「去审核」：调用方给带镜头定位的跳转，缺省只回审核页。 */
+  onReview?: () => void;
+  /** 可选重试按钮 testid（用于播放器等现有调用点保留稳定选择器）。 */
+  retryTestId?: string;
+  className?: string;
+}) {
   const item = copy[kind];
-  return <div data-testid="media-failure" data-kind={kind} role="status" className="media-failure">
+  return <div data-testid="media-failure" data-kind={kind} role="status" className={className ? `media-failure ${className}` : "media-failure"}>
     <p className="static-preview__placeholder-title">{item.title}</p>
     <p className="delivery-next-steps" data-testid="media-failure-next-step">{item.next}</p>
     <div className="static-preview__failure-actions media-failure__actions">
-      <Button size="sm" variant="outline" onClick={onRetry}>重试读取</Button>
+      <Button size="sm" variant="outline" onClick={onRetry} {...(retryTestId ? { "data-testid": retryTestId } : {})}>重试读取</Button>
       <Button size="sm" variant="outline" onClick={onLocate}>定位镜头</Button>
       {kind === "review-rejected" && <Button data-testid="media-failure-review-entry" size="sm" onClick={() => { if (onReview !== undefined) onReview(); else navigate("review"); }}>去审核</Button>}
     </div>

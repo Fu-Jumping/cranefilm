@@ -253,7 +253,7 @@ describe("顺序表页 · 编辑与整表保存", () => {
     expect(screen.getAllByTestId("sequence-row")[0]).toHaveAttribute("data-shot-id", "shot-002");
     expect(screen.getByTestId("tree-add-shot-002")).toBeEnabled();
     expect(screen.getByTestId("sequence-save")).toBeEnabled();
-    expect(screen.getByTestId("export-trigger")).toBeDisabled();
+    expect(screen.getByTestId("step6-export-status-light")).toHaveTextContent("未保存");
     expect(api.calls("PUT", "/api/sequence")).toBe(0);
     fireEvent.click(screen.getByTestId("sequence-discard"));
     await flush();
@@ -318,8 +318,9 @@ describe("顺序表页 · 编辑与整表保存", () => {
         { shotId: "shot-002", storyboardIds: [] },
       ],
     });
-    // 保存后：成功提示 + 联动视图回填（shot-001 有效时长 1.5s）。
-    expect(screen.getByTestId("sequence-saved-notice")).toHaveTextContent("已保存 · 2 段");
+    // 保存后：顶栏唯一保存状态点变为「已保存」（tooltip 含段数） + 联动视图回填（shot-001 有效时长 1.5s）。
+    expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("已保存");
+    expect(screen.getByTestId("sequence-save-status")).toHaveAttribute("title", expect.stringContaining("2 段"));
     expect(screen.queryByTestId("segment-new")).toBeNull();
     const firstRow = screen.getAllByTestId("sequence-row")[0]!;
     expect(within(firstRow).getByTestId("segment-selection-info")).toHaveTextContent("1.5s");
@@ -411,7 +412,8 @@ describe("顺序表页 · 热退出与直接确认保护", () => {
       expectedSequenceFingerprint: "a".repeat(64),
       usages: [{ shotId: "shot-001", storyboardIds: ["storyboard-01"], trimEndSeconds: 2 }],
     });
-    expect(screen.getByTestId("sequence-confirmed-state")).toHaveTextContent("已保存，可导出");
+    expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("已保存");
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     expect(screen.getByTestId("export-trigger")).toBeEnabled();
   });
 
@@ -420,10 +422,11 @@ describe("顺序表页 · 热退出与直接确认保护", () => {
     await flush();
     fireEvent.change(screen.getByTestId("segment-trim-end"), { target: { value: "3" } });
     await flush();
-    expect(screen.getByTestId("export-trigger")).toBeDisabled();
+    expect(screen.getByTestId("step6-export-status-light")).toHaveTextContent("未保存");
     fireEvent.click(screen.getByTestId("sequence-discard"));
     await flush();
     expect(screen.getByTestId("segment-trim-end")).toHaveValue(null);
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     expect(screen.getByTestId("export-trigger")).toBeEnabled();
   });
 });
@@ -445,6 +448,7 @@ describe("顺序表页 · 导出", () => {
     const user = setupUser();
     await flush();
 
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     await user.click(screen.getByTestId("export-trigger"));
     await flush();
 
@@ -476,8 +480,9 @@ describe("顺序表页 · 导出", () => {
     );
     await flush();
 
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     expect(screen.getByTestId("export-trigger")).toBeDisabled();
-    expect(screen.getByTestId("export-section")).toHaveTextContent("请先添加片段");
+    expect(screen.getByTestId("export-section")).toHaveTextContent("时间线暂无片段");
   });
 
   it("导出失败（export-empty-sequence）：失败回执如实展示", async () => {
@@ -497,6 +502,7 @@ describe("顺序表页 · 导出", () => {
     const user = setupUser();
     await flush();
 
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     await user.click(screen.getByTestId("export-trigger"));
     await flush();
     await advance(1000); // 首轮仍 running
@@ -528,6 +534,7 @@ describe("顺序表页 · 零外呼与状态契约", () => {
       await flush();
       fireEvent.click(screen.getByTestId("sequence-save"));
       await flush();
+      fireEvent.click(screen.getByTestId("step6-stage-export"));
       fireEvent.click(screen.getByTestId("export-trigger"));
       await flush();
 
@@ -541,6 +548,7 @@ describe("顺序表页 · 零外呼与状态契约", () => {
         /^\/api\/project\/config$/,
         /^\/api\/project\/references(\?|$)/,
         /^\/api\/settings\/write-mode$/,
+        /^\/api\/settings\/about$/,
         /^\/api\/tasks\/[^/]+$/,
       ];
       const calls = harness.api.mock.calls.map(([method, path]) => `${method} ${path}`);
@@ -565,25 +573,21 @@ describe("顺序表页 · 零外呼与状态契约", () => {
   it("确认态互斥翻转：编辑后未确认提示与导出门槛同步收紧；确认后同时恢复", async () => {
     sequenceHarness();
     await flush();
-    expect(screen.queryByTestId("sequence-dirty")).not.toBeInTheDocument();
-    expect(screen.getByTestId("sequence-confirmed-state")).toHaveTextContent("已保存，可导出");
-    expect(screen.getByTestId("export-trigger")).toBeEnabled();
-    expect(screen.queryByTestId("export-dirty-hint")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("已保存");
+    expect(screen.getByTestId("step6-export-status-light")).toHaveTextContent("待检查");
 
     fireEvent.change(screen.getByTestId("segment-trim-end"), { target: { value: "2" } });
     await flush();
 
-    expect(screen.getByTestId("sequence-dirty")).toHaveTextContent("有未保存改动");
-    expect(screen.getByTestId("sequence-confirmed-state")).toHaveTextContent("未保存，保存后可导出");
-    expect(screen.getByTestId("export-dirty-hint")).toBeInTheDocument();
+    expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("未保存");
+    expect(screen.getByTestId("step6-export-status-light")).toHaveTextContent("未保存");
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     expect(screen.getByTestId("export-trigger")).toBeDisabled();
 
     fireEvent.click(screen.getByTestId("sequence-save"));
     await flush();
 
-    expect(screen.queryByTestId("sequence-dirty")).not.toBeInTheDocument();
-    expect(screen.getByTestId("sequence-confirmed-state")).toHaveTextContent("已保存，可导出");
-    expect(screen.queryByTestId("export-dirty-hint")).not.toBeInTheDocument();
+    expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("已保存");
     expect(screen.getByTestId("export-trigger")).toBeEnabled();
   });
 
@@ -597,18 +601,20 @@ describe("顺序表页 · 零外呼与状态契约", () => {
     render(<SequencePage loadDocuments={async () => ({ documents: [] })} initialRoughCutEnabled={true} />);
     await flush();
 
+    expect(screen.getByTestId("step6-export-status-light")).toHaveTextContent("待保存顺序");
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     expect(screen.getByTestId("export-trigger")).toBeDisabled();
-    expect(screen.getByTestId("sequence-confirmed-state")).toHaveTextContent("暂无已保存顺序");
   });
 
   it("64 位确认指纹只出现在技术明细，主视图不展示技术字段", async () => {
     sequenceHarness();
     await flush();
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     expect(screen.getByTestId("sequence-tech-details")).toHaveTextContent("a".repeat(64));
     const main = document.body.cloneNode(true) as HTMLElement;
     main.querySelectorAll('[data-testid="sequence-tech-details"], details').forEach((node) => node.remove());
     expect(main.textContent ?? "").not.toContain("a".repeat(64));
-    expect(screen.getByTestId("sequence-confirmed-state")).toHaveTextContent("已保存，可导出");
+    expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("已保存");
   });
 });
 
@@ -645,6 +651,7 @@ function exportReceiptHarness(options: { generated?: boolean } = {}) {
 
 /** 触发导出并推进到回执（fake timers 下轮询一次即到终态）。 */
 async function exportAndFinish(harness: { finish: () => void }): Promise<void> {
+  fireEvent.click(screen.getByTestId("step6-stage-export"));
   fireEvent.click(screen.getByTestId("export-trigger"));
   await flush();
   harness.finish();
@@ -784,7 +791,7 @@ describe("交付页 · 技术明细与主视图洁净", () => {
     expect(receiptVisible).not.toContain("E:/夹具");
     expect(receiptVisible).not.toContain("a".repeat(64));
 
-    const details = within(receipt).getByText("导出明细").closest("details") as HTMLDetailsElement | null;
+    const details = within(receipt).getByText("导出技术明细").closest("details") as HTMLDetailsElement | null;
     expect(details).not.toBeNull();
     expect(details).not.toHaveAttribute("open");
     // jsdom 不实现 summary 的点击展开：直接置开态验证技术字段（真实浏览器点标题即展开）。
@@ -814,6 +821,7 @@ describe("交付页 · 技术明细与主视图洁净", () => {
       ]),
     );
     await flush();
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     fireEvent.click(screen.getByTestId("export-trigger"));
     await flush();
     await advance(1000);
@@ -839,7 +847,7 @@ describe("交付页 · 窄窗口", () => {
     await flush();
     fireEvent(window, new Event("resize"));
 
-    for (const id of ["sequence-back-workbench", "sequence-back-overview", "export-trigger"]) {
+    for (const id of ["sequence-back-workbench", "sequence-back-overview", "step6-export-status-light"]) {
       const button = screen.getByTestId(id);
       expect(button).toBeVisible();
       expect(button).not.toHaveAttribute("hidden");
@@ -854,6 +862,7 @@ describe("交付页 · 窄窗口", () => {
     expect(save).toBeVisible();
     expect(save).not.toHaveAttribute("hidden");
     expect(save).toBeEnabled();
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     // 有未确认草稿时导出禁用是业务保护，与窗口宽度无关（宽窗口下同样禁用），同时导出区默认路线保持可选。
     expect(screen.getByTestId("export-trigger")).toBeDisabled();
     expect(screen.getByTestId("route-cross-platform")).toBeChecked();
@@ -891,6 +900,7 @@ describe("交付页 · 窄窗口", () => {
       ]),
     );
     await flush();
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     fireEvent.click(screen.getByTestId("export-trigger"));
     await flush();
     await advance(1000);

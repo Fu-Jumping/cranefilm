@@ -1,6 +1,6 @@
 // Step 6 三轨音频时间线（配音 / 配乐 / 音效）：
 // - 与视频轨、字幕轨对齐统一像素标尺、总时长与播放游标；
-// - 轨道头提供静音 (M)、独奏 (S) 与添加音频 (+) 按钮；
+// - 轨道头提供直白的「静音 / 独听」与添加音频 (+) 按钮；
 // - 支持点选片段、横向指针拖拽移动起止点、左右边缘拖拽裁切/拉长以及删除操作；
 // - 缺失/不可读音频以清晰状态徽标提示，绝不阻断时间线编辑。
 import { AlertTriangle, Mic, Music, Plus, Repeat, Sparkles, Trash2, VolumeX } from "lucide-react";
@@ -320,37 +320,37 @@ export function AudioTracksPanel({
               </span>
               <div className="prod-audio-lane-controls">
                 <button
-                  aria-label={t("轨道静音")}
+                  aria-label={laneMuted ? t("取消静音") : t("轨道静音")}
                   aria-pressed={laneMuted}
-                  className={cn("prod-icon-btn prod-audio-lane-btn", laneMuted && "is-muted")}
+                  className={cn("prod-audio-lane-btn prod-audio-lane-btn--text", laneMuted && "is-muted")}
                   data-testid={`audio-lane-mute-${kind}`}
                   onClick={() => onToggleLaneMute(kind)}
                   title={laneMuted ? t("取消静音") : t("轨道静音")}
                   type="button"
                 >
-                  M
+                  {t("静音")}
                 </button>
                 <button
-                  aria-label={t("轨道独奏")}
+                  aria-label={laneSolo ? t("取消独听") : t("轨道独听")}
                   aria-pressed={laneSolo}
-                  className={cn("prod-icon-btn prod-audio-lane-btn", laneSolo && "is-solo")}
+                  className={cn("prod-audio-lane-btn prod-audio-lane-btn--text", laneSolo && "is-solo")}
                   data-testid={`audio-lane-solo-${kind}`}
                   onClick={() => onToggleLaneSolo(kind)}
-                  title={laneSolo ? t("取消独奏") : t("轨道独奏")}
+                  title={laneSolo ? t("取消独听") : t("轨道独听")}
                   type="button"
                 >
-                  S
+                  {t("独听")}
                 </button>
                 <button
                   aria-label={t("添加音频")}
-                  className="prod-icon-btn prod-audio-lane-btn is-add"
+                  className="prod-audio-lane-btn is-add"
                   data-testid={`audio-lane-add-${kind}`}
                   disabled={disabled || importBusy}
                   onClick={() => onAddAudioToLane(kind)}
                   title={t("导入音频")}
                   type="button"
                 >
-                  <Plus aria-hidden size={12} />
+                  <Plus aria-hidden size={14} />
                 </button>
               </div>
             </div>
@@ -388,7 +388,7 @@ export function AudioTracksPanel({
 
                 {laneItems.length === 0 ? (
                   <span className="prod-audio-lane-empty" data-testid={`audio-lane-empty-${kind}`}>
-                    {t("无音频")}
+                    {t("无音频：点左侧「+」导入（原文件保留不动）")}
                   </span>
                 ) : (() => {
                   const positioned = laneItems.map((item) => {
@@ -517,7 +517,7 @@ export function AudioTracksPanel({
                           title={t("删除音频")}
                           type="button"
                         >
-                          <Trash2 aria-hidden size={10} />
+                          <Trash2 aria-hidden size={13} />
                         </button>
 
                         <span

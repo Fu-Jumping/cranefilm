@@ -170,19 +170,20 @@ describe("UI 收尾轮 · 壳内全链（生成 → 顺序表 → 导出）", ()
 
     await user.click(screen.getByTestId("tree-add-shot-001"));
     await user.click(screen.getByTestId("sequence-save"));
-    await waitFor(() => expect(screen.getByTestId("sequence-saved-notice")).toBeInTheDocument(), { timeout: 15000 });
-    expect(screen.getByTestId("route-cross-platform")).toBeChecked();
-    expect(screen.getByTestId("route-ffmpeg-mp4")).toBeChecked();
-    // 测试夹具无随包 ffmpeg.exe，切至跨平台交付包 + 剪映草稿（降级验证）后导出。
-    await user.click(screen.getByTestId("route-ffmpeg-mp4"));
-    await user.click(screen.getByTestId("route-jianying-draft"));
-    await waitFor(() => expect(screen.getByTestId("export-trigger")).toBeEnabled(), { timeout: 15000 });
-
+    await waitFor(() => expect(screen.getByTestId("sequence-save-status")).toHaveTextContent("已保存"), { timeout: 15000 });
     const row = screen.getAllByTestId("sequence-row")[0]!;
     expect(within(row).getByTestId("segment-status")).toHaveAttribute("data-status", "accepted");
     expect(within(row).getByTestId("segment-selection-info")).toHaveTextContent("镜头-001_v002_c01.mp4");
 
-    // 5) 导出：触发 → 三阶段 → 降级回执（原因原样 + AVW_JIANYING_DIR 提示），素材包真实落盘。
+    // 5) 导出：切至导出段 → 取消直出 MP4 → 触发 → 三阶段 → 降级回执（原因原样 + AVW_JIANYING_DIR 提示），素材包真实落盘。
+    await user.click(screen.getByTestId("step6-stage-export"));
+    expect(screen.getByTestId("route-cross-platform")).toBeChecked();
+    expect(screen.getByTestId("route-ffmpeg-mp4")).toBeChecked();
+    // 测试夹具无随附 ffmpeg.exe，切至跨平台交付包 + 剪映草稿（降级验证）后导出。
+    await user.click(screen.getByTestId("route-ffmpeg-mp4"));
+    await user.click(screen.getByTestId("route-jianying-draft"));
+    await waitFor(() => expect(screen.getByTestId("export-trigger")).toBeEnabled(), { timeout: 15000 });
+
     const confirmedVersion = screen.getByTestId("sequence-confirmed-version").textContent?.split("：")[1];
     expect(confirmedVersion).toMatch(/^[0-9a-f]{64}$/u);
     await user.click(screen.getByTestId("export-trigger"));

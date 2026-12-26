@@ -21,6 +21,7 @@ import { useT } from "../../lib/i18n.js";
 import { USER_TEXT_ATTR, UserText } from "../../components/user-text.js";
 import { isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
+import { navigate } from "../../lib/router.js";
 import { cn } from "../../lib/utils.js";
 import type { SequenceFitMode, SequenceSegmentView, SequenceSubtitleView } from "../../lib/delivery-client.js";
 import {
@@ -29,6 +30,7 @@ import {
   type AudioLaneControlState,
   type AudioMixerTrackInput,
 } from "./audio-mixer.js";
+import { MediaFailure } from "./media-failure.js";
 
 export interface TimelineWindow {
   segment: SequenceSegmentView;
@@ -95,6 +97,10 @@ export function AbVideoPlayer({
   playheadSeconds,
   onPlayheadChange,
   onActiveFitOverrideChange,
+  onLocateShot,
+  onEmptyAction,
+  emptyActionLabel,
+  isPreviewStage = false,
 }: {
   projectRoot: string;
   segments: SequenceSegmentView[];
@@ -106,6 +112,10 @@ export function AbVideoPlayer({
   playheadSeconds?: number;
   onPlayheadChange?: (seconds: number) => void;
   onActiveFitOverrideChange?: (usageId: string, fitMode: SequenceFitMode) => void;
+  onLocateShot?: (shotId: string) => void;
+  onEmptyAction?: () => void;
+  emptyActionLabel?: string;
+  isPreviewStage?: boolean;
 }) {
   const { t } = useT();
   const { windows, totalDurationSeconds } = useMemo(() => buildTimelineWindows(segments), [segments]);
@@ -778,7 +788,7 @@ export function AbVideoPlayer({
     const safeW = valid ? w : 16;
     const safeH = valid ? h : 9;
     const isPortrait = safeH > safeW;
-    const maxHeightClass = lightboxOpen ? "" : isPortrait ? "max-h-[26rem]" : "max-h-[22rem]";
+    const maxHeightClass = lightboxOpen || isPreviewStage ? "" : isPortrait ? "max-h-[26rem]" : "max-h-[22rem]";
     const knownClass =
       trimmed === "9:16"
         ? "aspect-[9/16]"
@@ -795,7 +805,7 @@ export function AbVideoPlayer({
       ratioClass: maxHeightClass ? `${knownClass} ${maxHeightClass}` : knownClass,
       cssAspectRatio: `${safeW} / ${safeH}`,
     };
-  }, [aspectRatio, lightboxOpen]);
+  }, [aspectRatio, isPreviewStage, lightboxOpen]);
 
   const activeSubtitles = useMemo(() => {
     return subtitles.filter(
@@ -965,20 +975,30 @@ export function AbVideoPlayer({
           />
         )}
 
-        {/* 运行时媒体加载/解码失败占位卡 */}
+        {/* 运行时媒体加载/解码失败恢复卡（正式接线 MediaFailure） */}
         {activeSeg !== null && activeMediaFailed && (
-          <div className="relative z-10 flex flex-col items-center justify-center p-4 text-center text-white/85" data-testid="player-media-error" role="alert">
-            <p className="text-body-sm font-medium">{t("播放失败")}</p>
-            <p className="text-label-xs text-white/60 mt-1">{activeSeg.shotKey?.trim() ? <UserText>{activeSeg.shotKey.trim()}</UserText> : "当前镜头"}</p>
-            <button
-              className="mt-2 inline-flex items-center gap-1 rounded border border-white/30 bg-white/10 px-2.5 py-1 text-label-xs text-white hover:bg-white/20"
-              data-testid="player-media-retry"
-              onClick={retryActiveMedia}
-              type="button"
-            >
-              <RotateCcw aria-hidden size={12} />
-              {t("重试")}
-            </button>
+          <div
+            className="prod-player-failure-overlay"
+            data-testid="player-media-error"
+            role="alert"
+          >
+            <MediaFailure
+              className="prod-player-media-failure"
+              kind="playback-failed"
+              onLocate={() => {
+                if (onLocateShot) {
+                  onLocateShot(activeSeg.shotId);
+                } else {
+                  navigate("storyboard", { shot: activeSeg.shotId });
+                }
+              }}
+              onRetry={retryActiveMedia}
+              retryTestId="player-media-retry"
+              technical={[
+                activeSeg.shotKey?.trim() || activeSeg.shotId,
+                activeSeg.selection.fileName ?? activeSeg.stillImage.fileName ?? "",
+              ].filter(Boolean).join(" · ") || undefined}
+            />
           </div>
         )}
 
@@ -1001,9 +1021,20 @@ export function AbVideoPlayer({
           )}
 
         {activeSeg === null && (
-          <p className="text-label-xs text-white/60" data-testid="player-empty-stage">
-            暂无片段
-          </p>
+          <div className="prod-player-empty-guide" data-testid="player-empty-stage">
+            <p className="prod-empty-title">{t("暂无可预演片段")}</p>
+            <p className="prod-empty-desc">{t("加入镜头片段后可在此实时预演；原始剧本与素材不会被改动。")}</p>
+            {onEmptyAction && emptyActionLabel && (
+              <button
+                className="prod-empty-action-btn"
+                data-testid="player-empty-action"
+                onClick={onEmptyAction}
+                type="button"
+              >
+                {emptyActionLabel}
+              </button>
+            )}
+          </div>
         )}
 
         {/* 实时双语字幕叠加 */}

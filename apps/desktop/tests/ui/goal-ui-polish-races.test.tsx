@@ -1023,7 +1023,8 @@ describe("Track B 回归测试：竞态修复、D63 交互抛光与第 6 步交�
     render(<SequencePage />);
     await screen.findByTestId("sequence-editor");
 
-    // 并发导出防重
+    // 并发导出防重（切到导出段操作）
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     fireEvent.click(screen.getByTestId("export-trigger"));
     expect(screen.getByTestId("export-trigger")).toBeDisabled();
     fireEvent.click(screen.getByTestId("export-trigger"));
@@ -1036,7 +1037,8 @@ describe("Track B 回归测试：竞态修复、D63 交互抛光与第 6 步交�
     fireEvent.click(cancelBtn);
     expect(await screen.findByTestId("export-cancel-error")).toHaveTextContent("取消失败模拟");
 
-    // 时间标尺键盘调节
+    // 切回精调段测时间标尺键盘调节与粗剪关闭确认
+    fireEvent.click(screen.getByTestId("step6-stage-edit"));
     const slider = screen.getByRole("slider", { name: "时间标尺定位" });
     fireEvent.keyDown(slider, { key: "ArrowRight" });
     expect(slider).toHaveAttribute("aria-valuenow", "1");
@@ -1076,7 +1078,7 @@ describe("Track B 回归测试：竞态修复、D63 交互抛光与第 6 步交�
         { method: "PUT", path: "/api/sequence", respond: () => putDeferred.promise },
       ]),
     });
-    const seq = render(<SequencePage />);
+    const seq = render(<SequencePage params={{ view: "delivery" }} />);
     const quickBtn = await screen.findByTestId("sequence-populate-export");
     fireEvent.click(quickBtn);
     await waitFor(() => expect(screen.getByTestId("sequence-populate-export")).toBeDisabled());

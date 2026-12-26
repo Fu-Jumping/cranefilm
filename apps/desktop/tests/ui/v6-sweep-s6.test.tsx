@@ -103,6 +103,11 @@ function hasVisibleCueOrIcon(btn: HTMLButtonElement): boolean {
     (cls.includes("border") && !cls.includes("border-transparent")) ||
     cls.includes("wb-btn-chip") ||
     cls.includes("prod-shot-card") ||
+    cls.includes("prod-export-light") ||
+    cls.includes("prod-stage-tab") ||
+    cls.includes("prod-audio-lane-btn") ||
+    cls.includes("prod-empty-action-btn") ||
+    cls.includes("prod-preview-pill") ||
     cls.includes("pub-crop-source-btn") ||
     cls.includes("icon-btn");
   const hasVisibleBg =
@@ -110,7 +115,10 @@ function hasVisibleCueOrIcon(btn: HTMLButtonElement): boolean {
     cls.includes("bg-secondary") ||
     cls.includes("bg-destructive") ||
     cls.includes("wb-btn-chip") ||
-    cls.includes("prod-shot-card");
+    cls.includes("prod-shot-card") ||
+    cls.includes("prod-export-light") ||
+    cls.includes("prod-stage-tab") ||
+    cls.includes("prod-empty-action-btn");
   return hasVisibleBorder || hasVisibleBg;
 }
 
@@ -321,6 +329,8 @@ describe("SW-P0-12 / SW-P0-13 / SW-P1-08 / SW-P1-27 / SW-P1-29 · Step 6 EDL 报
     await waitFor(() => expect(screen.getByTestId("step6-edl-list")).toBeInTheDocument());
     expect(screen.getByTestId("step6-edl-progress")).toHaveTextContent("核对 0 / 1");
 
+    // 切至导出段验证预检报错与导出冲突报错
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
     // 等待防抖预检报错显现且开始导出保持禁用（U-088 fail-closed）
     await waitFor(() => expect(screen.getByTestId("preflight-error")).toHaveTextContent("预检服务异常"));
     expect(screen.getByTestId("export-trigger")).toBeDisabled();
@@ -358,13 +368,14 @@ describe("SW-P0-12 / SW-P0-13 / SW-P1-08 / SW-P1-27 / SW-P1-29 · Step 6 EDL 报
     render(<SequencePage />);
     await waitFor(() => expect(screen.getByTestId("sequence-readonly-banner")).toBeInTheDocument());
     expect(screen.getByTestId("step6-rough-cut-toggle")).toBeDisabled();
-    expect(screen.getByTestId("export-trigger")).toBeDisabled();
     expect(screen.getByTestId("segment-trim-start")).toBeDisabled();
     fireEvent.click(screen.getByTestId("subtitle-row-s1"));
     expect(screen.getByTestId("subtitle-inspector")).toBeInTheDocument();
     expect(screen.getByTestId("subtitle-primary-input")).toBeDisabled();
     expect(screen.getByTestId("subtitle-inspector-delete")).toBeDisabled();
     expect(screen.getByTestId("player-play-toggle")).toBeEnabled();
+    fireEvent.click(screen.getByTestId("step6-stage-export"));
+    expect(screen.getByTestId("export-trigger")).toBeDisabled();
     expect(screen.getByTestId("export-preflight-btn")).toBeEnabled();
   });
 
