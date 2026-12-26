@@ -1,6 +1,6 @@
-// 参考图槽位排序条（支持拖拽与左右按钮重排，同步重映射提示词 {{Image N}}/{{Mixed N}} 占位符、意图标签与写实人脸轻提醒）。
+// 参考图槽位排序条（支持拖拽重排、紧凑态与按需展开调整意图/范围/强度/裁切/左右移动）。
 import { useState } from "react";
-import { ArrowLeft, ArrowRight, Crop, GripVertical, Lock, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, Crop, GripVertical, Lock, X } from "lucide-react";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { UserText } from "../user-text.js";
 import type {
@@ -118,7 +118,12 @@ export function ReferenceSlotBar({
   disabled?: boolean;
 }) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const isLocked = Boolean(readOnly || disabled);
+
+  const toggleExpanded = (key: string): void => {
+    setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const moveSlot = (from: number, to: number): void => {
     if (isLocked) return;
@@ -152,10 +157,11 @@ export function ReferenceSlotBar({
   if (slots.length === 0) {
     return (
       <div
-        className="py-1 text-xs text-[var(--wb-ink-3)]"
+        className="rounded-md border border-dashed border-[var(--wb-hairline)] bg-[var(--wb-stage)] px-2.5 py-2 text-xs text-[var(--wb-ink-2)]"
         data-testid="reference-slot-empty"
       >
-        暂无参考图
+        <p className="m-0">暂无参考图。添加后可拖动排序，用于保持人物和画风稳定。</p>
+        <p className="m-0 mt-1 text-[12px] text-[var(--wb-ink-3)]">未添加也不影响先编辑提示词或保存草稿。</p>
       </div>
     );
   }
@@ -164,7 +170,7 @@ export function ReferenceSlotBar({
     <div className="flex min-w-0 flex-col gap-2" data-testid="reference-slot-bar">
       {frames2VideoLock ? (
         <div
-          className="rounded border border-[var(--wb-warn-border,var(--wb-warning-border))] bg-[var(--wb-warn-bg,var(--wb-warning-bg))] px-2.5 py-1.5 text-[11px] text-[var(--wb-warn,var(--wb-warning))]"
+          className="rounded border border-[var(--wb-warn-border,var(--wb-warning-border))] bg-[var(--wb-warn-bg,var(--wb-warning-bg))] px-2.5 py-1.5 text-[12px] text-[var(--wb-warn,var(--wb-warning))]"
           data-testid="frames2video-lock-hint"
         >
           {`#1 首帧、#2 尾帧，建议保持 ${aspectRatio || "当前"} 比例`}
@@ -177,6 +183,7 @@ export function ReferenceSlotBar({
           const dupCount = seenKeys.get(baseKey) ?? 0;
           seenKeys.set(baseKey, dupCount + 1);
           const slotKey = dupCount === 0 ? baseKey : `${baseKey}#${dupCount}`;
+          const expanded = expandedKeys[slotKey] === true;
           const previewSrc = mediaFileUrl(slot.path, projectRoot);
           const lockRole =
             frames2VideoLock && index === 0
@@ -184,6 +191,9 @@ export function ReferenceSlotBar({
               : frames2VideoLock && index === 1
                 ? "#2 尾帧"
                 : null;
+          const humanSlotLabel = `参考图 ${index + 1 + indexOffset}`;
+          const rawPlaceholder = `{{${placeholderKind} ${index + 1 + indexOffset}}}`;
+          const intentLabel = INTENT_OPTIONS.find((opt) => opt.value === slot.intent)?.label ?? "人物";
           return (
             <div
               key={slotKey}
@@ -205,22 +215,17 @@ export function ReferenceSlotBar({
                 setDragIndex(null);
               }}
               data-testid={`reference-slot-${index + 1}`}
-              className="flex min-w-0 flex-col gap-2 rounded-md border border-[var(--wb-hairline)] bg-[var(--wb-panel-2)] p-2.5 text-xs text-[var(--wb-ink)]"
+              data-expanded={expanded ? "true" : "false"}
+              className="flex min-w-0 flex-col gap-1.5 rounded-md border border-[var(--wb-hairline)] bg-[var(--wb-panel-2)] p-2 text-xs text-[var(--wb-ink)]"
             >
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded border border-[var(--wb-hairline-strong)] bg-[var(--wb-panel-3)] px-1.5 py-0.5 font-mono text-[11px] font-semibold">
-                  <GripVertical className="h-3 w-3 text-[var(--wb-ink-3)]" aria-hidden />
-                  {`{{${placeholderKind} ${index + 1 + indexOffset}}}`}
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className="inline-flex shrink-0 cursor-grab items-center gap-0.5 rounded border border-[var(--wb-hairline-strong)] bg-[var(--wb-panel-3)] px-1.5 py-0.5 text-[12px] font-medium"
+                  title={`提示词编号：${rawPlaceholder}（拖动可调顺序）`}
+                >
+                  <GripVertical className="h-3.5 w-3.5 text-[var(--wb-ink-3)]" aria-hidden />
+                  <span>{index + 1 + indexOffset}</span>
                 </span>
-                {lockRole !== null ? (
-                  <span
-                    className="inline-flex items-center gap-1 rounded border border-[var(--wb-accent)]/40 bg-[var(--wb-accent-wash)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--wb-accent)]"
-                    data-testid={index === 0 ? "ref-role-first-frame" : "ref-role-last-frame"}
-                  >
-                    <Lock className="h-3 w-3" aria-hidden />
-                    {lockRole}
-                  </span>
-                ) : null}
                 {previewSrc ? (
                   <img
                     src={previewSrc}
@@ -229,8 +234,55 @@ export function ReferenceSlotBar({
                     className="h-9 w-9 shrink-0 rounded object-cover"
                   />
                 ) : null}
-                <UserText as="span" className="min-w-0 flex-1 truncate font-medium text-[var(--wb-ink)]">{slot.title}</UserText>
-                <div className="flex flex-wrap justify-end gap-1">
+                <div className="min-w-0 flex-1">
+                  <UserText as="div" className="truncate font-medium text-[var(--wb-ink)]">{slot.title}</UserText>
+                  <div className="flex flex-wrap items-center gap-1 text-[12px] text-[var(--wb-ink-3)]">
+                    <span>{humanSlotLabel}</span>
+                    <span>·</span>
+                    <span>{intentLabel}</span>
+                    {lockRole !== null ? (
+                      <span
+                        className="inline-flex items-center gap-0.5 rounded bg-[var(--wb-accent-wash)] px-1 text-[12px] font-medium text-[var(--wb-accent)]"
+                        data-testid={index === 0 ? "ref-role-first-frame" : "ref-role-last-frame"}
+                      >
+                        <Lock className="h-3 w-3" aria-hidden />
+                        {lockRole}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => toggleExpanded(slotKey)}
+                  aria-expanded={expanded}
+                  aria-label={expanded ? `收起第${index + 1}张详情` : `展开第${index + 1}张详情`}
+                  title={expanded ? "收起调整项" : "调整意图、强度与裁切"}
+                  data-testid={`reference-slot-expand-${index + 1}`}
+                  className="icon-btn icon-btn--sm shrink-0"
+                >
+                  <ChevronDown
+                    className={expanded ? "h-3.5 w-3.5 rotate-180 transition-transform" : "h-3.5 w-3.5 transition-transform"}
+                    aria-hidden
+                  />
+                </button>
+                <button
+                  type="button"
+                  disabled={isLocked}
+                  onClick={() => removeSlot(index)}
+                  aria-label={`移除第${index + 1}张`}
+                  title="移除参考图"
+                  className="icon-btn icon-btn--sm shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </div>
+
+              <div
+                hidden={!expanded}
+                className="flex flex-col gap-2 border-t border-[var(--wb-hairline)] pt-2"
+                data-testid={`reference-slot-details-${index + 1}`}
+              >
+                <div className="flex flex-wrap gap-1">
                   {onCropSlot && (slot.referenceId || slot.id) ? (
                     <button
                       type="button"
@@ -264,67 +316,57 @@ export function ReferenceSlotBar({
                     <ArrowRight className="h-3 w-3" aria-hidden />
                     <span>右移</span>
                   </button>
-                  <button
-                    type="button"
-                    disabled={isLocked}
-                    onClick={() => removeSlot(index)}
-                    aria-label={`移除第${index + 1}张`}
-                    className="btn btn-sm btn-soft"
-                  >
-                    <X className="h-3 w-3" aria-hidden />
-                    <span>移除</span>
-                  </button>
                 </div>
-              </div>
 
-              <div className="grid min-w-0 gap-2 [grid-template-columns:repeat(auto-fit,minmax(88px,1fr))]">
-                <label className="flex min-w-0 flex-col gap-1 text-[11px] text-[var(--wb-ink-2)]">
-                  <span>意图</span>
-                  <select
-                    value={slot.intent}
-                    disabled={isLocked}
-                    onChange={(e) => patchSlot(index, { intent: e.target.value as ReferenceIntentTag })}
-                    className="field-select min-w-0 text-xs"
-                  >
-                    {INTENT_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
-                    ))}
-                  </select>
-                </label>
-
-                {slot.intent === "character" ? (
-                  <label className="flex min-w-0 flex-col gap-1 text-[11px] text-[var(--wb-ink-2)]">
-                    <span>范围</span>
+                <div className="grid min-w-0 gap-2 [grid-template-columns:repeat(auto-fit,minmax(84px,1fr))]">
+                  <label className="flex min-w-0 flex-col gap-1 text-[12px] text-[var(--wb-ink-2)]">
+                    <span>意图</span>
                     <select
-                      value={slot.characterSubtype ?? "full_outfit"}
+                      value={slot.intent}
                       disabled={isLocked}
-                      onChange={(e) => patchSlot(index, { characterSubtype: e.target.value as CharacterReferenceSubtype })}
+                      onChange={(e) => patchSlot(index, { intent: e.target.value as ReferenceIntentTag })}
                       className="field-select min-w-0 text-xs"
                     >
-                      <option value="face_only">仅五官</option>
-                      <option value="full_outfit">全身穿搭</option>
+                      {INTENT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
                     </select>
                   </label>
-                ) : null}
 
-                <label className="flex min-w-0 flex-col gap-1 text-[11px] text-[var(--wb-ink-2)]">
-                  <span>强度</span>
-                  <select
-                    value={slot.strength}
-                    disabled={isLocked}
-                    onChange={(e) => patchSlot(index, { strength: e.target.value as ReferenceAdherenceStrength })}
-                    className="field-select min-w-0 text-xs"
-                  >
-                    {STRENGTH_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
-                    ))}
-                  </select>
-                </label>
+                  {slot.intent === "character" ? (
+                    <label className="flex min-w-0 flex-col gap-1 text-[12px] text-[var(--wb-ink-2)]">
+                      <span>范围</span>
+                      <select
+                        value={slot.characterSubtype ?? "full_outfit"}
+                        disabled={isLocked}
+                        onChange={(e) => patchSlot(index, { characterSubtype: e.target.value as CharacterReferenceSubtype })}
+                        className="field-select min-w-0 text-xs"
+                      >
+                        <option value="face_only">仅五官</option>
+                        <option value="full_outfit">全身穿搭</option>
+                      </select>
+                    </label>
+                  ) : null}
+
+                  <label className="flex min-w-0 flex-col gap-1 text-[12px] text-[var(--wb-ink-2)]">
+                    <span>强度</span>
+                    <select
+                      value={slot.strength}
+                      disabled={isLocked}
+                      onChange={(e) => patchSlot(index, { strength: e.target.value as ReferenceAdherenceStrength })}
+                      className="field-select min-w-0 text-xs"
+                    >
+                      {STRENGTH_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
               </div>
 
               {slot.realisticFaceNotice ? (
                 <div
-                  className="rounded border border-[var(--wb-warning-border)] bg-[var(--wb-warning-bg)] px-2 py-1 text-[11px] text-[var(--wb-warning)]"
+                  className="rounded border border-[var(--wb-warning-border)] bg-[var(--wb-warning-bg)] px-2 py-1 text-[12px] text-[var(--wb-warning)]"
                   data-testid="realistic-face-notice"
                 >
                   写实人脸可能受平台限制，建议选轻度或风格化图

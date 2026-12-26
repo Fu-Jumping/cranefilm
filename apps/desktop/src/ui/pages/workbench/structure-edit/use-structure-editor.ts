@@ -56,6 +56,8 @@ export interface UseStructureEditorArgs {
   summary: OpenProjectSummary | null;
   onApplied?: () => void;
   defaultOpen?: boolean;
+  initialAction?: StructureAction;
+  initialSegmentNumber?: number;
 }
 
 export interface StructureEditorController {
@@ -156,8 +158,16 @@ function formFromOperation(operation: StructureOperation, current: StructureEdit
 }
 
 /** 结构编辑的单一状态源：读取、预览、写入、恢复、草稿恢复全部经由这里。 */
-export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = false }: UseStructureEditorArgs): StructureEditorController {
+export function useStructureEditor({
+  shotId,
+  summary,
+  onApplied,
+  defaultOpen = false,
+  initialAction,
+  initialSegmentNumber,
+}: UseStructureEditorArgs): StructureEditorController {
   const isReadOnly = useWriteMode() === "readonly";
+  const initialPresetAppliedRef = useRef(false);
   const [open, setOpen] = useState(defaultOpen);
   const [stage, setStage] = useState<StructureEditStage>("idle");
   const [snapshot, setSnapshot] = useState<StructureSnapshot | null>(null);
@@ -286,13 +296,26 @@ export function useStructureEditor({ shotId, summary, onApplied, defaultOpen = f
     }
     if (!open || snapshot === null) return;
     setForm((current) => {
+      const shouldApplyInitial = !initialPresetAppliedRef.current && initialAction !== undefined;
+      if (shouldApplyInitial) {
+        initialPresetAppliedRef.current = true;
+        const shot = shotNodeOf(snapshot, shotId);
+        const childBoards = childrenOf(snapshot, shot === null ? "" : shot.id, "storyboard");
+        const candidates = targetsFor(initialAction, shot, childBoards);
+        const presetBoard =
+          initialSegmentNumber !== undefined
+            ? (candidates.find((node) => node.position === initialSegmentNumber) ?? candidates[initialSegmentNumber - 1])
+            : undefined;
+        const picked = presetBoard ?? candidates[0] ?? null;
+        return { ...current, ...fieldsFor(initialAction, picked, shot, childBoards) };
+      }
       if (!shotChanged && current.targetId !== "" && snapshot.nodes.some((node) => node.id === current.targetId)) return current;
       const shot = shotNodeOf(snapshot, shotId);
       const childBoards = childrenOf(snapshot, shot === null ? "" : shot.id, "storyboard");
       const candidates = targetsFor(current.action, shot, childBoards);
       return { ...current, ...fieldsFor(current.action, candidates[0] ?? null, shot, childBoards) };
     });
-  }, [open, shotId, snapshot]);
+  }, [initialAction, initialSegmentNumber, open, shotId, snapshot]);
 
   const invalidateUnappliedPreview = useCallback(() => {
     if (busyRef.current) return;

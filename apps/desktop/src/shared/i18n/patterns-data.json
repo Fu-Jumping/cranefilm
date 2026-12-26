@@ -1,5 +1,217 @@
 [
   [
+    "^第 4 步有 (\\d+) 张关键帧待生成、(\\d+) 张待审图$",
+    [
+      0,
+      1
+    ],
+    "第 4 步有 {0} 張關鍵影格待生成、{1} 張待審圖",
+    "Step 4 has {0} keyframe(s) to generate and {1} pending review",
+    "ステップ 4 に生成待ちのキーフレームが {0} 枚、確認待ちが {1} 枚あります",
+    "L'étape 4 a {0} image(s) clé(s) à générer et {1} à valider",
+    "El paso 4 tiene {0} fotograma(s) por generar y {1} por revisar"
+  ],
+  [
+    "^第 4 步有 (\\d+) 张关键帧待生成（尚未出图）$",
+    [
+      0
+    ],
+    "第 4 步有 {0} 張關鍵影格待生成（尚未出圖）",
+    "Step 4 has {0} keyframe(s) to generate (no image yet)",
+    "ステップ 4 に未生成のキーフレームが {0} 枚あります",
+    "L'étape 4 a {0} image(s) clé(s) à générer (aucune image encore)",
+    "El paso 4 tiene {0} fotograma(s) por generar (aún sin imagen)"
+  ],
+  [
+    "^第 4 步有 (\\d+) 张关键帧待生成或待审$",
+    [
+      0
+    ],
+    "第 4 步有 {0} 張關鍵影格待生成或待審",
+    "Step 4 has {0} keyframe(s) to generate or review",
+    "ステップ 4 に生成待ちまたは確認待ちのキーフレームが {0} 枚あります",
+    "L'étape 4 a {0} image(s) clé(s) à générer ou valider",
+    "El paso 4 tiene {0} fotograma(s) por generar o revisar"
+  ],
+  [
+    "^第 4 步有 (\\d+) 张关键帧待审图$",
+    [
+      0
+    ],
+    "第 4 步有 {0} 張關鍵影格待審圖",
+    "Step 4 has {0} keyframe(s) pending image review",
+    "ステップ 4 に確認待ちのキーフレームが {0} 枚あります",
+    "L'étape 4 a {0} image(s) clé(s) à valider",
+    "El paso 4 tiene {0} fotograma(s) pendiente(s) de revisión"
+  ],
+  [
+    "^「(.+?)」最多支持 (.+?) 张参考图，当前已有 (.+?) 张。请先勾选要移除的 (.+?) 张，不会在后台默默丢图。$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "「{0}」最多支援 {1} 張參考圖，目前已有 {2} 張。請先勾選要移除的 {3} 張，不會在背景默默丟圖。",
+    "\"{0}\" supports up to {1} reference image(s), and {2} are attached. Check {3} to remove; nothing will be dropped silently.",
+    "「{0}」の参考画像は最大 {1} 枚です（現在 {2} 枚）。削除する {3} 枚を選択してください。勝手に破棄されません。",
+    "« {0} » accepte {1} image(s) de référence au maximum ({2} actuellement). Cochez {3} à retirer ; rien ne sera supprimé en silence.",
+    "«{0}» admite hasta {1} imagen(es) de referencia ({2} actuales). Marca {3} para quitar; nada se descartará en silencio."
+  ],
+  [
+    "^(.+?) · 本次最多扣 (\\d+) (.+?)，超出不自动扣$",
+    [
+      0,
+      1,
+      2
+    ],
+    "{0} · 本次最多扣 {1} {2}，超出不自動扣",
+    "{0} · Charged at most {1} {2}; no auto-overage",
+    "{0}・最大消費 {1} {2}（超過時の自動課金なし）",
+    "{0} · Débit max {1} {2} (aucun dépassement auto)",
+    "{0} · Cobro máx. {1} {2} (sin exceso automático)"
+  ],
+  [
+    "^原图 (.+?) × (.+?) · 选区 (.+?) × (.+?)$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "原圖 {0} × {1} · 選區 {2} × {3}",
+    "Original {0} × {1} · Selection {2} × {3}",
+    "元画像 {0} × {1} · 選択範囲 {2} × {3}",
+    "Original {0} × {1} · Sélection {2} × {3}",
+    "Original {0} × {1} · Selección {2} × {3}"
+  ],
+  [
+    "^(.+?) 场 (.+?) 镜 · 当前镜头 (.+?)s / 全片 (.+?)s$",
+    [
+      0,
+      1,
+      2,
+      3
+    ],
+    "{0} 場 {1} 鏡 · 目前鏡頭 {2}s / 全片 {3}s",
+    "{0} scenes, {1} shots · Current {2}s / Total {3}s",
+    "{0}シーン {1}ショット・現在 {2}s / 全体 {3}s",
+    "{0} scènes, {1} plans · Actuel {2}s / Total {3}s",
+    "{0} escenas, {1} planos · Actual {2}s / Total {3}s"
+  ],
+  [
+    "^(\\d+) 场 · (\\d+) 名对白角色$",
+    [
+      0,
+      1
+    ],
+    "{0} 場 · {1} 名對白角色",
+    "{0} scenes · {1} speaking characters",
+    "{0}シーン・セリフ担当 {1}名",
+    "{0} scènes · {1} personnages parlants",
+    "{0} escenas · {1} personajes con diálogo"
+  ],
+  [
+    "^(\\d+) 场 · 暂无对白角色$",
+    [
+      0
+    ],
+    "{0} 場 · 尚無對白角色",
+    "{0} scenes · No speaking characters",
+    "{0}シーン・セリフ担当なし",
+    "{0} scènes · Aucun personnage parlant",
+    "{0} escenas · Sin personajes con diálogo"
+  ],
+  [
+    "^提示词编号：(.+?)（拖动可调顺序）$",
+    [
+      0
+    ],
+    "提示詞編號：{0}（拖動可調順序）",
+    "Prompt token: {0} (drag to reorder)",
+    "プロンプト番号：{0}（ドラッグで並べ替え）",
+    "Repère d'invite : {0} (glisser pour réordonner)",
+    "Etiqueta de indicación: {0} (arrastra para ordenar)"
+  ],
+  [
+    "^授权配对码：(.+)$",
+    [
+      0
+    ],
+    "授權配對碼：{0}",
+    "Pairing code: {0}",
+    "認証ペアリングコード：{0}",
+    "Code d'association : {0}",
+    "Código de vinculación: {0}"
+  ],
+  [
+    "^第 (\\d+) 版 · 候选 (\\d+)$",
+    [
+      0,
+      1
+    ],
+    "第 {0} 版 · 候選 {1}",
+    "Version {0} · Candidate {1}",
+    "第 {0} 版・候補 {1}",
+    "Version {0} · Candidat {1}",
+    "Versión {0} · Candidato {1}"
+  ],
+  [
+    "^收起第(\\d+)张详情$",
+    [
+      0
+    ],
+    "收合第{0}張詳情",
+    "Collapse details for image {0}",
+    "{0}枚目の詳細を折りたたむ",
+    "Réduire les détails de l'image {0}",
+    "Contraer detalles de la imagen {0}"
+  ],
+  [
+    "^展开第(\\d+)张详情$",
+    [
+      0
+    ],
+    "展開第{0}張詳情",
+    "Expand details for image {0}",
+    "{0}枚目の詳細を展開",
+    "Afficher les détails de l'image {0}",
+    "Mostrar detalles de la imagen {0}"
+  ],
+  [
+    "^调整(.+?)角$",
+    [
+      0
+    ],
+    "調整{0}角",
+    "Resize {0} corner",
+    "{0}の角を調整",
+    "Redimensionner le coin {0}",
+    "Ajustar esquina {0}"
+  ],
+  [
+    "^参考图 (\\d+)$",
+    [
+      0
+    ],
+    "參考圖 {0}",
+    "Reference {0}",
+    "参考画像 {0}",
+    "Référence {0}",
+    "Referencia {0}"
+  ],
+  [
+    "^资料 (\\d+)$",
+    [
+      0
+    ],
+    "資料 {0}",
+    "Source {0}",
+    "資料 {0}",
+    "Source {0}",
+    "Fuente {0}"
+  ],
+  [
     "^任务在提交平台后被取消跟踪（平台任务 (.+?)）。平台侧任务将继续运行，本端不再轮询与下载、不归档素材；如需结果请重新发起生成。$",
     [
       0
@@ -9964,5 +10176,28 @@
     "{0}を削除",
     "Retirer {0}",
     "Quitar {0}"
+  ],
+  [
+    "^已标记 (.+?) 为「(.+?)」$",
+    [
+      0,
+      1
+    ],
+    "已標記 {0} 為「{1}」",
+    "Marked {0} as \"{1}\"",
+    "{0}を「{1}」として記録しました",
+    "{0} marqué comme « {1} »",
+    "{0} marcado como «{1}»"
+  ],
+  [
+    "^已选用 (.+)$",
+    [
+      0
+    ],
+    "已選用 {0}",
+    "Selected {0}",
+    "{0}を採用しました",
+    "{0} sélectionné",
+    "{0} seleccionado"
   ]
 ]

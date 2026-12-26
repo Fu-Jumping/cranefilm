@@ -177,7 +177,7 @@
     position: absolute;
     inset-inline-start: 0;
     inset-block: 0;
-    z-index: 42;
+    z-index: 52;
     inline-size: min(264px, calc(100% - 12px));
     box-shadow: var(--shadow-float);
     transform: translateX(-110%);
@@ -204,7 +204,7 @@
     position: absolute;
     inset-inline-end: 0;
     inset-block: 0;
-    z-index: 42;
+    z-index: 52;
     inline-size: min(300px, calc(100% - 12px));
     box-shadow: var(--shadow-float);
   }
@@ -212,7 +212,7 @@
     display: block;
     position: absolute;
     inset: 0;
-    z-index: 41;
+    z-index: 51;
     border: 0;
     background: rgb(0 0 0 / 28%);
   }
@@ -227,7 +227,7 @@
   position: absolute;
   inset-inline-start: 0;
   inset-block: 0;
-  z-index: 42;
+  z-index: 52;
   inline-size: min(264px, calc(100% - 12px));
   box-shadow: var(--shadow-float);
   transform: translateX(-110%);
@@ -254,23 +254,32 @@
   position: absolute;
   inset-inline-end: 0;
   inset-block: 0;
-  z-index: 42;
+  z-index: 52;
   inline-size: min(300px, calc(100% - 12px));
   box-shadow: var(--shadow-float);
 }
 
 .pg-settings .ws-body[data-narrow="true"] > .m3-drawer-backdrop.is-open,
-.pg-storyboard[data-narrow="true"] .ws-body > .m3-drawer-backdrop.is-open {
+.pg-storyboard[data-narrow="true"] .ws-body > .m3-drawer-backdrop.is-open,
+.pg-storyboard[data-narrow="true"] .m3-drawer-backdrop--floating.is-open {
   display: block;
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 41;
+  inset-block-start: var(--app-titlebar-h, 38px);
+  z-index: 51;
   border: 0;
   background: rgb(0 0 0 / 28%);
 }
 
+.pg-settings .ws-body[data-narrow="true"] > .m3-drawer-backdrop.is-open,
+.pg-storyboard[data-narrow="true"] .ws-body > .m3-drawer-backdrop.is-open {
+  position: absolute;
+  inset-block-start: 0;
+}
+
 [data-theme="light"] .pg-settings .ws-body[data-narrow="true"] > .m3-drawer-backdrop.is-open,
-[data-theme="light"] .pg-storyboard[data-narrow="true"] .ws-body > .m3-drawer-backdrop.is-open {
+[data-theme="light"] .pg-storyboard[data-narrow="true"] .ws-body > .m3-drawer-backdrop.is-open,
+[data-theme="light"] .pg-storyboard[data-narrow="true"] .m3-drawer-backdrop--floating.is-open {
   background: rgb(15 23 42 / 0.24);
 }
 
@@ -1393,15 +1402,6 @@ details.group > .group__body { padding: 10px 12px 12px; }
   overflow: visible;
 }
 .pg-storyboard .m3-sb-body > * { flex-shrink: 0; }
-.pg-storyboard .m3-sb-overview-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  gap: 10px 14px;
-  align-items: center;
-}
-@container workspace (inline-size < 540px) {
-  .pg-storyboard .m3-sb-overview-row { grid-template-columns: minmax(0, 1fr); }
-}
 .pg-storyboard .m3-sb-ro-pill {
   display: inline-flex;
   align-items: center;

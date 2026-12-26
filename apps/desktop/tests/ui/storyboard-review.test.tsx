@@ -231,7 +231,7 @@ describe("分镜审阅工作区", () => {
     await waitFor(() => expect(scroller.scrollTop).toBe(0));
     scroller.scrollTop = 240;
     fireEvent.scroll(scroller);
-    fireEvent.click(screen.getByRole("tab", { name: /审阅视图/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^编辑$/u }));
     await waitFor(() => expect(scroller.scrollTop).toBe(120));
     fireEvent.click(screen.getByRole("tab", { name: /文档视图/ }));
     await waitFor(() => expect(scroller.scrollTop).toBe(240));

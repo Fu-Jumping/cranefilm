@@ -382,6 +382,7 @@ describe("V6-R4B Step 4/5 前端 P1 综合回归", () => {
     expect(step4GetCount).toBe(1);
 
     // 1. 重排参考图槽位 + 改写画面正文与避坑词（未保存），一键复制「画布执行」与「外部返修」必须立即反映实时 draft
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     const moveRightBtns = screen.getAllByRole("button", { name: "后移第1张" });
     fireEvent.click(moveRightBtns[0]!);
     fireEvent.change(screen.getByTestId("step4-visual-body-input"), { target: { value: "未保存的实时木门特写" } });
@@ -526,6 +527,7 @@ describe("V6-R4B Step 4/5 前端 P1 综合回归", () => {
     expect(screen.queryByText("镜头-009_衔接帧.png")).not.toBeInTheDocument();
 
     // 3. F-P1-16：重排参考槽位、修改绑定/声音约束后（未保存），「画布执行」与「外部返修」必须反映实时 draft
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     const moveRightBtns = screen.getAllByRole("button", { name: "后移第1张" });
     fireEvent.click(moveRightBtns[0]!);
     fireEvent.change(screen.getByTestId("step5-lead-input"), { target: { value: "未保存的实时视频绑定语" } });
@@ -548,13 +550,13 @@ describe("V6-R4B Step 4/5 前端 P1 综合回归", () => {
     expect(externalCopied).toContain("未保存的实时视频绑定语");
     expect(externalCopied).toContain("上传顺序 1（{{Mixed 1}}）：@雨夜巷口场景图");
 
-    // 4. F-P1-16：尾部复制按钮在剪贴板失败时绝不误报成功
+    // 4. F-P1-16：合并后的主复制按钮在剪贴板失败时绝不误报成功
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText: vi.fn(async () => { throw new Error("clipboard denied"); }) },
     });
     await act(async () => {
-      fireEvent.click(screen.getByTestId("step5-tail-copy-prompt"));
+      fireEvent.click(screen.getByTestId("step5-copy-prompt"));
     });
     expect(screen.getByTestId("step5-banner")).toHaveTextContent("无法写入剪贴板，请手动复制");
 

@@ -26,6 +26,8 @@ import {
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
 import { ExternalHandoffButton } from "../../components/workspace/external-handoff-button.js";
+import { ReadonlyBanner } from "../../components/workspace/readonly-banner.js";
+import type { StructureAction } from "../../lib/structure-edit-view.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { setSettingEntityHandoff } from "../../lib/overview-generation-client.js";
@@ -405,6 +407,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const [selfCheckFailed, setSelfCheckFailed] = useState(false);
   const [retryingSelfCheck, setRetryingSelfCheck] = useState(false);
   const [structureModalOpen, setStructureModalOpen] = useState(false);
+  const [structurePreset, setStructurePreset] = useState<{ action?: StructureAction; segmentNumber?: number } | null>(null);
   const [settingPickerOpen, setSettingPickerOpen] = useState(false);
   const [settingBusyId, setSettingBusyId] = useState<string | null>(null);
   const [danglingDialog, setDanglingDialog] = useState<{
@@ -961,13 +964,17 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     void runToggleShotKeyframes(action);
   }, [isReadOnly, kfToggleBusy, selectedShot, shouldGuardSwitch, hasDurationBlock, runToggleShotKeyframes]);
 
-  const openStructureModal = (): void => {
+  const openStructureModal = (preset?: { action?: StructureAction; segmentNumber?: number }): void => {
     if (isReadOnly) return;
+    const applyOpen = (): void => {
+      setStructurePreset(preset ?? null);
+      setStructureModalOpen(true);
+    };
     if (shouldGuardSwitch) {
-      setLeave({ proceed: () => setStructureModalOpen(true), over: hasDurationBlock, target: "structure" });
+      setLeave({ proceed: applyOpen, over: hasDurationBlock, target: "structure" });
       return;
     }
-    setStructureModalOpen(true);
+    applyOpen();
   };
 
   const requestShot = (nextId: string | null): void => {
@@ -1533,6 +1540,12 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
     : "--";
   const sceneCount = view?.scenes?.length ?? 0;
   const shotCount = view?.shotCount ?? shots.length;
+  const allFilmDuration = shots.reduce((sum, entry) => {
+    if (selectedShot !== null && entry.shot.shotId === selectedShot.shotId) {
+      return sum + total.total;
+    }
+    return sum + entry.shot.segments.reduce((s, seg) => s + (seg.durationSeconds ?? 0), 0);
+  }, 0);
   const selectedDocument = docTarget === null ? null : documents[docTarget] ?? null;
   const activeDocDraft = docDraft !== null && docDraft.relPath === docTarget ? docDraft : null;
   const currentDocumentSha = docTarget === selectedShot?.summaryRelPath
@@ -1586,14 +1599,16 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
             {(narrow ? leftDrawer : directoryOpen) ? <PanelLeftClose aria-hidden size={15} /> : <PanelLeftOpen aria-hidden size={15} />}
           </button>
           <h1 className="toolbar-section-title">第 3 步 分镜与镜头</h1>
-          <span className="ws-subtle m3-sans-num text-[11px]" data-testid="storyboard-stats">{sceneCount} 场 {shotCount} 镜 · {total.total}s</span>
+          <span className="ws-subtle m3-sans-num text-[12px]" data-testid="storyboard-stats">
+            {`${sceneCount} 场 ${shotCount} 镜 · 当前镜头 ${total.total}s / 全片 ${allFilmDuration}s`}
+          </span>
           {(view?.workflowProfile || view?.keyframeMode || modelLimitDisplayName) && (
-            <span className="ws-subtle text-[11px] m3-sb-workflow-badge" title={workflowTitleText} data-testid="storyboard-workflow-badge">
+            <span className="ws-subtle text-[12px] m3-sb-workflow-badge" title={workflowTitleText} data-testid="storyboard-workflow-badge">
               <span className="min-w-0 truncate">{workflowBadgeText}</span>
             </span>
           )}
           <div className="seg-control" role="tablist" aria-label="分镜视图">
-            <button type="button" role="tab" className="seg-btn" aria-selected={mode === "review"} aria-label="审阅视图" onClick={() => requestMode("review")}>编辑</button>
+            <button type="button" role="tab" className="seg-btn" aria-selected={mode === "review"} aria-label="编辑" onClick={() => requestMode("review")}>编辑</button>
             <button type="button" role="tab" className="seg-btn" aria-selected={mode === "document"} aria-label="文档视图" onClick={() => requestMode("document")}>文档</button>
           </div>
           {(dirty || docDraft !== null) && (
@@ -1609,7 +1624,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
               title="结构编辑"
               data-testid="storyboard-compact-structure-bar"
               disabled={isReadOnly}
-              onClick={openStructureModal}
+              onClick={() => openStructureModal()}
             >
               <Rows3 aria-hidden size={15} />
             </button>
@@ -1744,10 +1759,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         </p>
       )}
       {isReadOnly && (
-        <p role="status" className="sb-warn-banner flex items-center gap-1.5 border-b border-[var(--diff-warn-border)] bg-[var(--diff-warn-bg)] px-3 py-1.5 text-body-sm text-[var(--diff-warn-ink)]" data-testid="storyboard-readonly-banner">
-          <ShieldAlert aria-hidden size={14} />
-          只读模式：仅可查看与复制
-        </p>
+        <ReadonlyBanner canExport={false} testId="storyboard-readonly-banner" />
       )}
       {stashedConflict !== null && (
         <div
@@ -1904,7 +1916,20 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                   </div>
                   <div className="cc-sec__body">
                     {currentSegment === null ? (
-                      <p className="text-ink-muted text-body-sm">暂无分镜</p>
+                      <div className="rounded-md border border-dashed border-[var(--wb-hairline)] bg-[var(--wb-stage)] p-4 text-body-sm text-ink-muted">
+                        <p>暂无分镜。新增分镜小段后即可编写画面、台词与时长。</p>
+                        <p className="mt-1 text-label-xs">当前镜头基本信息与已有文件不会丢失。</p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="mt-2"
+                          disabled={isReadOnly}
+                          onClick={() => openAdd("storyboard", `shot:${selectedShot.sceneId}/${selectedShot.groupId}/${selectedShot.shotId}`, selectedShot.name)}
+                        >
+                          <Plus aria-hidden size={13} />新增分镜
+                        </Button>
+                      </div>
                     ) : (
                       <>
                         <div className="m3-sb-seg-row">
@@ -1922,8 +1947,15 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                               onClick={() => openAdd("storyboard", `shot:${selectedShot.sceneId}/${selectedShot.groupId}/${selectedShot.shotId}`, selectedShot.name)}>
                               <Plus aria-hidden size={13} />
                             </button>
-                            <button type="button" className="cc-icon-btn icon-btn--danger" aria-label="删除当前段" title="删除当前段（在结构编辑中确认）"
-                              disabled={isReadOnly || currentSegment === null} onClick={openStructureModal}>
+                            <button
+                              type="button"
+                              className="cc-icon-btn icon-btn--danger"
+                              aria-label="删除当前段"
+                              title="删除当前段（在结构编辑中确认）"
+                              data-testid="storyboard-delete-current-segment"
+                              disabled={isReadOnly || currentSegment === null}
+                              onClick={() => openStructureModal({ action: "delete", segmentNumber: currentSegment.number })}
+                            >
                               <Trash2 aria-hidden size={13} />
                             </button>
                           </div>
@@ -2056,7 +2088,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
       {narrow && previewOpen && (
         <button
           type="button"
-          className="m3-drawer-backdrop is-open"
+          className="m3-drawer-backdrop m3-drawer-backdrop--floating is-open"
           data-testid="storyboard-preview-backdrop"
           aria-label="关闭关键帧预览"
           onClick={() => setPreviewOpen(false)}
@@ -2283,17 +2315,33 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
         <div
           className="wb-modal-backdrop"
           role="presentation"
-          onMouseDown={(event) => { if (event.target === event.currentTarget) setStructureModalOpen(false); }}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setStructureModalOpen(false);
+              setStructurePreset(null);
+            }
+          }}
         >
           <FocusTrapDialog
             label="结构编辑"
-            onClose={() => setStructureModalOpen(false)}
+            onClose={() => {
+              setStructureModalOpen(false);
+              setStructurePreset(null);
+            }}
             testId="storyboard-structure-dialog"
             className="wave3a-dialog h-fit max-h-[calc(100dvh-60px)] w-[min(94vw,680px)] overflow-y-auto p-4 space-y-3"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-headline-sm">调整结构</h2>
-              <button type="button" className="icon-btn icon-btn--sm" aria-label="关闭结构编辑" onClick={() => setStructureModalOpen(false)}>
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                aria-label="关闭结构编辑"
+                onClick={() => {
+                  setStructureModalOpen(false);
+                  setStructurePreset(null);
+                }}
+              >
                 <X aria-hidden size={16} />
               </button>
             </div>
@@ -2301,6 +2349,8 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
               defaultOpen
               shotId={selectedShot.shotId}
               contextLabel={selectedShot.name}
+              {...(structurePreset?.action !== undefined ? { initialAction: structurePreset.action } : {})}
+              {...(structurePreset?.segmentNumber !== undefined ? { initialSegmentNumber: structurePreset.segmentNumber } : {})}
               onApplied={() => {
                 void load(selectedShot.shotId, true);
               }}

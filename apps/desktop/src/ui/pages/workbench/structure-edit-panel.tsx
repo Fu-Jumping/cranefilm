@@ -10,18 +10,37 @@ import { StructureReceiptView } from "./structure-edit/structure-receipt.js";
 import { StructureStatus } from "./structure-edit/structure-status.js";
 import { useStructureEditor } from "./structure-edit/use-structure-editor.js";
 
+import type { StructureAction } from "../../lib/structure-edit-view.js";
+
 export interface StructureEditPanelProps {
   shotId: string;
   onApplied?: () => void;
   variant?: "workbench" | "workspace";
   contextLabel?: string;
   defaultOpen?: boolean;
+  initialAction?: StructureAction;
+  initialSegmentNumber?: number;
 }
 
 /** 结构编辑的壳：入口、状态、表单、预览影响、逐项回执与按备份恢复。 */
-export function StructureEditPanel({ shotId, onApplied, variant = "workbench", contextLabel, defaultOpen = false }: StructureEditPanelProps) {
+export function StructureEditPanel({
+  shotId,
+  onApplied,
+  variant = "workbench",
+  contextLabel,
+  defaultOpen = false,
+  initialAction,
+  initialSegmentNumber,
+}: StructureEditPanelProps) {
   const summary = useSyncExternalStore(subscribeOpenSummary, getOpenSummary);
-  const controller = useStructureEditor({ shotId, summary, onApplied, defaultOpen });
+  const controller = useStructureEditor({
+    shotId,
+    summary,
+    onApplied,
+    defaultOpen,
+    ...(initialAction !== undefined ? { initialAction } : {}),
+    ...(initialSegmentNumber !== undefined ? { initialSegmentNumber } : {}),
+  });
   const bodyId = "structure-edit-body";
   return (
     <section

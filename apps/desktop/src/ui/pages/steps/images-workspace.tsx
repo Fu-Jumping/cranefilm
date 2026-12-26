@@ -1,7 +1,7 @@
 // Step 4 关键帧图片工作台（单列流畅版）：
 // - 左栏：可折展 3 级目录树（场 → 镜头组 → 镜头 → 关键帧子行）+ 就绪状态徽章；
-// - 中栏：镜头/关键帧头 + 1..4 胶囊 + 5 个顺序面板（信息 / 导读 / 提示词 / 复制 / 生成）+ 四态候选图与「确认仍用」；
-// - 右栏：参数面板（规格 + 参考槽位双向同步 Step 5 + 裁剪框 + 成品暗房预览）。
+// - 中栏：镜头/关键帧头 + 信息 / 导读 / 提示词与复制 / 生成与成品预览；
+// - 右栏：参数面板（规格 + 紧凑参考槽位双向同步 Step 5 + 裁剪框）。
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
@@ -13,13 +13,10 @@ import {
   Copy,
   Expand,
   ExternalLink,
-  Eye,
   Folder,
-  FolderPlus,
   GitCompare,
   ImagePlus,
   Layers,
-  Lock,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -58,6 +55,7 @@ import {
   ExternalFilesChangedBanner,
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
+import { ReadonlyBanner } from "../../components/workspace/readonly-banner.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import {
@@ -77,30 +75,23 @@ import { navigate, registerNavigationGuard } from "../../lib/router.js";
 import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
-
-function candidateStateBadge(
-  humanState: string,
-  fallbackLabel?: string,
-  selected?: boolean,
-  reviewStatusLabel?: string,
-): { label: string; tone: string } {
-  if (fallbackLabel === "已淘汰" || reviewStatusLabel === "不采用") {
-    return { label: "已淘汰", tone: "m4-mini-tag--bad" };
-  }
-  if (humanState === "needs-recheck") {
-    return { label: "待重看", tone: "m4-mini-tag--warn" };
-  }
-  if (selected === true) {
-    return { label: "已选用", tone: "m4-mini-tag--ok" };
-  }
-  if (humanState === "accepted") {
-    return { label: "已通过", tone: "m4-mini-tag--accent" };
-  }
-  if (humanState === "waiting" || humanState === "unreviewed") {
-    return { label: "待审", tone: "" };
-  }
-  return { label: fallbackLabel || "待审", tone: "" };
-}
+import {
+  candidateStateBadge,
+  formatHumanCandidateTag,
+  formatUnlinkedRefLabel,
+  friendlyGroupLabel,
+  friendlyModelName,
+  friendlySceneLabel,
+  isLegacyMissingEndpointError,
+  normalizePromptTextForCompare,
+  PromptCandidateActionsBar,
+  promptSlotsEqual,
+  PromptWorkspaceEmptyCard,
+  stripTechnicalEntityCodes,
+  syncBadgeText,
+  toAttachedSlots,
+  toPromptSlots,
+} from "./prompt-workspace-shared.js";
 
 interface Step4Draft {
   modelKey: string;
@@ -132,23 +123,11 @@ function withStep4MasterAnchor(relPath: string, shotId: string, keyframeId: stri
   return `${norm}#${shotId}-${keyframeId}`;
 }
 
-function isLegacyMissingEndpointError(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { status?: unknown }).status === 404;
-}
-
 function splitTermsInput(raw: string): string[] {
   return raw
     .split(/[,，、;\n]+/u)
     .map((s) => s.trim())
     .filter(Boolean);
-}
-
-function promptSlotsEqual(a: readonly PromptReferenceSlot[], b: readonly PromptReferenceSlot[]): boolean {
-  if (a.length !== b.length) return false;
-  return a.every((slot, idx) => {
-    const other = b[idx];
-    return other !== undefined && slot.id === other.id && slot.path === other.path && slot.sha256 === other.sha256;
-  });
 }
 
 function readStep4Ratio(params: Record<string, unknown> | undefined, fallback: string): string {
@@ -295,10 +274,6 @@ function buildLiveStep4CopyPayload(
   };
 }
 
-function normalizePromptTextForCompare(text: string): string {
-  return text.replace(/\r\n/gu, "\n").trim();
-}
-
 function step4StructuredCandidates(
   kf: Step4KeyframeView,
   draft: Pick<
@@ -382,74 +357,6 @@ function draftFromKeyframe(kf: Step4KeyframeView, aspectRatioFallback = "16:9"):
     }
   }
   return baseDraft;
-}
-
-function toAttachedSlots(slots: readonly PromptReferenceSlot[]): AttachedReferenceSlot[] {
-  return slots.map((s) => ({
-    id: s.id,
-    ...(s.referenceId ? { referenceId: s.referenceId } : {}),
-    ...(s.cropId ? { cropId: s.cropId } : {}),
-    path: s.path,
-    sha256: s.sha256,
-    title: stripTechnicalEntityCodes(s.title),
-    intent: s.intent,
-    ...(s.characterSubtype ? { characterSubtype: s.characterSubtype } : {}),
-    strength: s.strength,
-    ...(s.realisticFaceNotice ? { realisticFaceNotice: s.realisticFaceNotice } : {}),
-  }));
-}
-
-function toPromptSlots(slots: readonly AttachedReferenceSlot[]): PromptReferenceSlot[] {
-  return slots.map((s) => ({
-    id: s.id,
-    ...(s.referenceId ? { referenceId: s.referenceId } : {}),
-    ...(s.cropId ? { cropId: s.cropId } : {}),
-    path: s.path,
-    sha256: s.sha256,
-    title: s.title,
-    intent: s.intent,
-    ...(s.characterSubtype ? { characterSubtype: s.characterSubtype } : {}),
-    strength: s.strength,
-    ...(s.realisticFaceNotice ? { realisticFaceNotice: s.realisticFaceNotice } : {}),
-  }));
-}
-
-function friendlySceneLabel(sceneId: string): string {
-  const num = sceneId.match(/(\d+)/u)?.[1];
-  return num ? `第 ${Number.parseInt(num, 10)} 场` : "当前场次";
-}
-
-function friendlyGroupLabel(groupId: string): string {
-  const num = groupId.match(/(\d+)/u)?.[1];
-  return num ? `镜头组 ${num}` : "镜头组";
-}
-
-function stripTechnicalEntityCodes(text: string): string {
-  return text.replace(/\b(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}\b/giu, "已绑定设定");
-}
-
-function formatUnlinkedRefLabel(token: string, name: string): string {
-  const mdMatch = token.match(/^\[([^\]]+)\]\(ref:[^)]*\)$/u);
-  if (mdMatch) {
-    const inner = stripTechnicalEntityCodes(mdMatch[1]!).replace(/^@/u, "").trim();
-    const cleanName = stripTechnicalEntityCodes(name).trim();
-    return cleanName || inner || "设定";
-  }
-  if (/\b(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}\b/iu.test(token)) {
-    const cleanName = stripTechnicalEntityCodes(name).trim();
-    return cleanName || stripTechnicalEntityCodes(token).trim() || "设定";
-  }
-  return stripTechnicalEntityCodes(token).trim() || stripTechnicalEntityCodes(name).trim() || "设定";
-}
-
-function syncBadgeText(state: Step4KeyframeView["syncState"]): { text: string; tone: string } {
-  if (state === "manual-upstream-changed") {
-    return { text: "上游有新变动", tone: "m4-mini-tag m4-mini-tag--warn" };
-  }
-  if (state === "manual-locked") {
-    return { text: "手改锁定", tone: "m4-mini-tag m4-mini-tag--accent" };
-  }
-  return { text: "自动同步", tone: "m4-toolbar-meta" };
 }
 
 function formatImageModeLabel(modeType: string | undefined): string {
@@ -1592,7 +1499,7 @@ export function ImagesWorkspace({
             }
           : prev,
       );
-      setBanner({ tone: "ok", text: `已选用 v${cand.version}c${cand.candidate}` });
+      setBanner({ tone: "ok", text: `已选用 ${formatHumanCandidateTag(cand.version, cand.candidate)}` });
     } catch (error: unknown) {
       if (!mountedRef.current || selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1681,7 +1588,7 @@ export function ImagesWorkspace({
             }
           : prev,
       );
-      setBanner({ tone: "ok", text: `已标记 v${cand.version}c${cand.candidate} 为「${nextHumanLabel}」` });
+      setBanner({ tone: "ok", text: `已标记 ${formatHumanCandidateTag(cand.version, cand.candidate)} 为「${nextHumanLabel}」` });
     } catch (error: unknown) {
       if (!mountedRef.current || selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1874,7 +1781,16 @@ export function ImagesWorkspace({
               <span className="m4-toolbar-meta">0 镜</span>
             </div>
             <div className="panel-body">
-              <p className="p-2 text-xs text-[var(--wb-ink-3)]">暂无镜头</p>
+              <PromptWorkspaceEmptyCard
+                compact
+                title="暂无镜头"
+                description="先在第 3 步建立镜头，此处会自动列出关键帧任务。"
+                actions={
+                  <Button size="sm" variant="outline" onClick={() => navigate("storyboard")}>
+                    前往第 3 步分镜
+                  </Button>
+                }
+              />
             </div>
           </aside>
 
@@ -1882,29 +1798,33 @@ export function ImagesWorkspace({
             <div className="ws-center-scroll">
               <div className="m4-center-stack">
                 {isErrorState ? (
-                  <div className="m4-empty-card" data-testid="images-workspace-error">
-                    <p className="text-xs text-[var(--wb-danger)]">{loadError}</p>
-                    <div className="mt-3 flex justify-center gap-2">
+                  <PromptWorkspaceEmptyCard
+                    testId="images-workspace-error"
+                    title="未能读取关键帧工作台"
+                    description={loadError ?? "读取失败，请重试。"}
+                    actions={
                       <Button size="sm" onClick={() => void loadWorkspace()}>
                         重试
                       </Button>
-                    </div>
-                  </div>
+                    }
+                  />
                 ) : (
-                  <div className="m4-empty-card" data-testid="images-workspace-empty">
-                    <p className="text-xs text-[var(--wb-ink-2)]">
-                      暂无分镜镜头
-                    </p>
-                    <div className="mt-3 flex justify-center gap-2">
-                      <Button size="sm" variant="outline" onClick={() => navigate("storyboard")}>
-                        去分镜
-                      </Button>
-                      <Button size="sm" variant="outline" onClick={() => void loadWorkspace()}>
-                        <RefreshCw size={13} className="size-3.5" aria-hidden />
-                        刷新
-                      </Button>
-                    </div>
-                  </div>
+                  <PromptWorkspaceEmptyCard
+                    testId="images-workspace-empty"
+                    title="暂无分镜镜头"
+                    description="先在第 3 步创建场次与镜头，这里就会自动生成对应的关键帧提示词卡片。"
+                    actions={
+                      <>
+                        <Button size="sm" onClick={() => navigate("storyboard")}>
+                          去分镜
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => void loadWorkspace()}>
+                          <RefreshCw size={13} className="size-3.5" aria-hidden />
+                          刷新
+                        </Button>
+                      </>
+                    }
+                  />
                 )}
               </div>
             </div>
@@ -2107,12 +2027,7 @@ export function ImagesWorkspace({
       />
 
       {isReadOnly ? (
-        <div className="m4-notice-bar m4-notice-bar--warn" data-testid="step4-readonly-banner">
-          <span className="flex items-center gap-1.5">
-            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span>只读模式：仅可查看与复制</span>
-          </span>
-        </div>
+        <ReadonlyBanner canExport={false} testId="step4-readonly-banner" />
       ) : null}
 
       {/* 待重看消标提示与反馈横幅 */}
@@ -2542,7 +2457,7 @@ export function ImagesWorkspace({
                         data-testid="step4-lead-input"
                         rows={1}
                         readOnly={isReadOnly}
-                        placeholder="参考 {{Image 1}} 构图（可选）"
+                        placeholder="例如：参考第 1 张参考图构图（可选）"
                         value={draft.leadText}
                         onChange={(e) => {
                           if (isReadOnly) return;
@@ -2563,7 +2478,7 @@ export function ImagesWorkspace({
                 </div>
               </section>
 
-              {/* 区块 3：提示词（画面正文 + 避免规避词控制） */}
+              {/* 区块 3：提示词（合并画面正文、避免词、完整预览与快捷复制） */}
               <section className={`cc-sec ${collapsedSections.prompt ? "is-collapsed" : ""}`} aria-label="提示词">
                 <div className="cc-sec__head">
                   <button
@@ -2575,7 +2490,109 @@ export function ImagesWorkspace({
                     <ChevronDown size={14} className="cc-sec__chevron" aria-hidden />
                     <span className="cc-sec__title">提示词</span>
                   </button>
-                  <div className="cc-sec__actions" />
+                  <div className="cc-sec__actions">
+                    <div className="m4-lang-seg" role="group" aria-label="提示词语言预览">
+                      <button
+                        type="button"
+                        className={`m4-lang-seg__btn ${promptLang === "zh" ? "is-active" : ""}`}
+                        onClick={() => setPromptLang("zh")}
+                      >
+                        中文
+                      </button>
+                      <button
+                        type="button"
+                        className={`m4-lang-seg__btn ${promptLang === "en" ? "is-active" : ""}`}
+                        onClick={() => setPromptLang("en")}
+                      >
+                        英文
+                      </button>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={promptLang === "en" && draft.platform !== "midjourney" && enPreviewPrompt.trim().length === 0}
+                      title={
+                        promptLang === "en" && draft.platform !== "midjourney" && enPreviewPrompt.trim().length === 0
+                          ? "当前暂无可复制的英文参数"
+                          : "复制提示词"
+                      }
+                      aria-label="复制提示词"
+                      data-testid="step4-copy-prompt"
+                      onClick={() => {
+                        const textToCopy = promptLang === "en" && draft.platform !== "midjourney" ? enPreviewPrompt : liveAssembledPrompt;
+                        void copyTextToClipboard(textToCopy).then((copied) => {
+                          if (copied) {
+                            setCopiedAction("prompt");
+                            setBanner({ tone: "ok", text: "已复制" });
+                          } else {
+                            setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
+                          }
+                        });
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5" aria-hidden />
+                      <span>{copiedAction === "prompt" ? "已复制" : "复制"}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      title="复制参考图顺序与限制清单"
+                      aria-label="复制参考清单"
+                      data-testid="step4-copy-canvas-card"
+                      onClick={() => {
+                        const live = buildLiveStep4CopyPayload(workspace, activeKf, draft);
+                        const textToCopy = formatCanvasCardAndNegativesCopyText({
+                          title: `镜头-${activeShotNo} 关键帧 ${activeKf.no}`,
+                          promptText: live.promptText,
+                          canvasCardText: live.canvasCardText,
+                          negativeConstraints: live.negativeConstraints,
+                          negativeConstraintsText: live.negativeConstraintsText,
+                        });
+                        void copyTextToClipboard(textToCopy).then((copied) => {
+                          if (copied) {
+                            setCopiedAction("canvas");
+                            setBanner({ tone: "ok", text: "已复制参考清单" });
+                          } else {
+                            setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
+                          }
+                        });
+                      }}
+                    >
+                      <ClipboardList className="h-3.5 w-3.5" aria-hidden />
+                      <span>{copiedAction === "canvas" ? "已复制" : "参考清单"}</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      title="复制返修指令"
+                      aria-label="复制返修指令"
+                      data-testid="step4-copy-external-ai"
+                      onClick={() => {
+                        const live = buildLiveStep4CopyPayload(workspace, activeKf, draft);
+                        const textToCopy = formatExternalAiRepairCopyText({
+                          stepLabel: "第 4 步关键帧生成",
+                          shotLabel: `镜头-${activeShotNo} 关键帧 ${activeKf.no}`,
+                          relPath: activeKfDisplayRelPath,
+                          currentPrompt: live.promptText,
+                          canvasCardText: live.canvasCardText,
+                          negativeConstraints: live.negativeConstraints,
+                          negativeConstraintsText: live.negativeConstraintsText,
+                          warnings: activeKf.warnings,
+                        });
+                        void copyTextToClipboard(textToCopy).then((copied) => {
+                          if (copied) {
+                            setCopiedAction("external");
+                            setBanner({ tone: "ok", text: "已复制指令" });
+                          } else {
+                            setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
+                          }
+                        });
+                      }}
+                    >
+                      <Wand2 className="h-3.5 w-3.5" aria-hidden />
+                      <span>{copiedAction === "external" ? "已复制" : "外部返修"}</span>
+                    </Button>
+                  </div>
                 </div>
                 <div className="cc-sec__body">
                   <div className="m4-field-row">
@@ -2674,157 +2691,43 @@ export function ImagesWorkspace({
                       </div>
                     </div>
                   </div>
-                </div>
-              </section>
 
-              {/* 区块 4：复制（中文 / 英文切换 + 完整拼装框 + 字数/字节计数） */}
-              <section className={`cc-sec ${collapsedSections.copy ? "is-collapsed" : ""}`} aria-label="复制">
-                <div className="cc-sec__head">
-                  <button
-                    type="button"
-                    className="cc-sec__toggle"
-                    aria-expanded={!collapsedSections.copy}
-                    onClick={() => toggleSection("copy")}
-                  >
-                    <ChevronDown size={14} className="cc-sec__chevron" aria-hidden />
-                    <span className="cc-sec__title">复制</span>
-                  </button>
-                  <div className="cc-sec__actions">
-                    <div className="m4-lang-seg" role="group" aria-label="提示词语言预览">
-                      <button
-                        type="button"
-                        className={`m4-lang-seg__btn ${promptLang === "zh" ? "is-active" : ""}`}
-                        onClick={() => setPromptLang("zh")}
-                      >
-                        中文
-                      </button>
-                      <button
-                        type="button"
-                        className={`m4-lang-seg__btn ${promptLang === "en" ? "is-active" : ""}`}
-                        onClick={() => setPromptLang("en")}
-                      >
-                        英文
-                      </button>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={promptLang === "en" && draft.platform !== "midjourney" && enPreviewPrompt.trim().length === 0}
-                      title={
-                        promptLang === "en" && draft.platform !== "midjourney" && enPreviewPrompt.trim().length === 0
-                          ? "当前暂无可复制的英文参数"
-                          : "复制提示词"
-                      }
-                      aria-label="复制提示词"
-                      data-testid="step4-copy-prompt"
-                      onClick={() => {
-                        const textToCopy = promptLang === "en" && draft.platform !== "midjourney" ? enPreviewPrompt : liveAssembledPrompt;
-                        void copyTextToClipboard(textToCopy).then((copied) => {
-                          if (copied) {
-                            setCopiedAction("prompt");
-                            setBanner({ tone: "ok", text: "已复制" });
-                          } else {
-                            setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
-                          }
-                        });
-                      }}
-                    >
-                      <Copy className="h-3.5 w-3.5" aria-hidden />
-                      <span>{copiedAction === "prompt" ? "已复制" : "复制"}</span>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      title="复制执行卡与负面限制"
-                      aria-label="复制执行卡与负面限制"
-                      data-testid="step4-copy-canvas-card"
-                      onClick={() => {
-                        const live = buildLiveStep4CopyPayload(workspace, activeKf, draft);
-                        const textToCopy = formatCanvasCardAndNegativesCopyText({
-                          title: `镜头-${activeShotNo} 关键帧 ${activeKf.no}`,
-                          promptText: live.promptText,
-                          canvasCardText: live.canvasCardText,
-                          negativeConstraints: live.negativeConstraints,
-                          negativeConstraintsText: live.negativeConstraintsText,
-                        });
-                        void copyTextToClipboard(textToCopy).then((copied) => {
-                          if (copied) {
-                            setCopiedAction("canvas");
-                            setBanner({ tone: "ok", text: "已复制执行卡" });
-                          } else {
-                            setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
-                          }
-                        });
-                      }}
-                    >
-                      <ClipboardList className="h-3.5 w-3.5" aria-hidden />
-                      <span>{copiedAction === "canvas" ? "已复制" : "执行卡"}</span>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      title="复制返修指令"
-                      aria-label="复制返修指令"
-                      data-testid="step4-copy-external-ai"
-                      onClick={() => {
-                        const live = buildLiveStep4CopyPayload(workspace, activeKf, draft);
-                        const textToCopy = formatExternalAiRepairCopyText({
-                          stepLabel: "第 4 步关键帧生成",
-                          shotLabel: `镜头-${activeShotNo} 关键帧 ${activeKf.no}`,
-                          relPath: activeKfDisplayRelPath,
-                          currentPrompt: live.promptText,
-                          canvasCardText: live.canvasCardText,
-                          negativeConstraints: live.negativeConstraints,
-                          negativeConstraintsText: live.negativeConstraintsText,
-                          warnings: activeKf.warnings,
-                        });
-                        void copyTextToClipboard(textToCopy).then((copied) => {
-                          if (copied) {
-                            setCopiedAction("external");
-                            setBanner({ tone: "ok", text: "已复制指令" });
-                          } else {
-                            setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
-                          }
-                        });
-                      }}
-                    >
-                      <Wand2 className="h-3.5 w-3.5" aria-hidden />
-                      <span>{copiedAction === "external" ? "已复制" : "外部返修"}</span>
-                    </Button>
-                  </div>
-                </div>
-                <div className="cc-sec__body">
                   {promptLang === "en" && draft.platform !== "midjourney" ? (
                     <pre className="m4-prompt-pre" data-testid="step4-en-preview">
                       {enPreviewPrompt || "切换 Midjourney 后显示英文参数"}
                     </pre>
                   ) : null}
-                  <textarea
-                    aria-label="完整关键帧提示词"
-                    data-testid="step4-assembled-prompt"
-                    rows={4}
-                    readOnly={isReadOnly}
-                    value={draft.assembledPrompt}
-                    onChange={(e) => {
-                      if (isReadOnly) return;
-                      previewSeqRef.current += 1;
-                      const nextValue = e.target.value;
-                      const base = draftRef.current ?? draft;
-                      const matchesStructured = isStep4AssembledMatchingStructured(
-                        activeKf,
-                        base,
-                        nextValue,
-                        workspace.aspectRatio ?? "16:9",
-                      );
-                      commitDraft({
-                        ...base,
-                        assembledPrompt: nextValue,
-                        manualFullPromptEdited: !matchesStructured,
-                      });
-                      markDirty(true);
-                    }}
-                    className="m4-composer-textarea"
-                  />
+
+                  <div className="m4-field-row mt-2">
+                    <label htmlFor="step4-assembled-prompt" className="m4-field-label">成稿</label>
+                    <textarea
+                      id="step4-assembled-prompt"
+                      aria-label="完整关键帧提示词"
+                      data-testid="step4-assembled-prompt"
+                      rows={4}
+                      readOnly={isReadOnly}
+                      value={draft.assembledPrompt}
+                      onChange={(e) => {
+                        if (isReadOnly) return;
+                        previewSeqRef.current += 1;
+                        const nextValue = e.target.value;
+                        const base = draftRef.current ?? draft;
+                        const matchesStructured = isStep4AssembledMatchingStructured(
+                          activeKf,
+                          base,
+                          nextValue,
+                          workspace.aspectRatio ?? "16:9",
+                        );
+                        commitDraft({
+                          ...base,
+                          assembledPrompt: nextValue,
+                          manualFullPromptEdited: !matchesStructured,
+                        });
+                        markDirty(true);
+                      }}
+                      className="m4-composer-textarea"
+                    />
+                  </div>
                   {draft.manualFullPromptEdited ? (
                     <div className="m4-notice-bar m4-notice-bar--accent" data-testid="step4-manual-lock-notice">
                       <span>已手动锁定，上方改动需点「刷新预览」合并</span>
@@ -2908,10 +2811,54 @@ export function ImagesWorkspace({
                   </div>
                 </div>
                 <div className="cc-sec__body">
+                  {/* 成品预览移回主舞台：避免挤压窄右栏，与候选图就近对照 */}
+                  <div className="m4-picked-frame mb-3" data-testid="step4-stage-picked-frame">
+                    {pickedCandidateUrl && pickedCandidate ? (
+                      <button
+                        type="button"
+                        data-nav-item="preview-zoom"
+                        onClick={() => {
+                          if (lightboxItems.length > 0) {
+                            const pickedIndex = lightboxItems.findIndex((item) => item.src === pickedCandidateUrl);
+                            setLightboxState({ items: lightboxItems, initialIndex: pickedIndex >= 0 ? pickedIndex : 0 });
+                          }
+                        }}
+                        className="relative aspect-video w-full cursor-pointer border-0 bg-transparent p-0"
+                        aria-label="放大预览关键帧"
+                      >
+                        <img
+                          src={pickedCandidateUrl}
+                          alt={`${stripTechnicalEntityCodes(activeShot.displayName)} 关键帧成品`}
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    ) : (
+                      <PromptWorkspaceEmptyCard
+                        compact
+                        icon={<ImagePlus className="h-5 w-5 text-[var(--wb-ink-3)]" aria-hidden />}
+                        title="暂无成品关键帧"
+                        description="生成并选用一张候选图后，成品将固定展示在这里。"
+                        actions={
+                          <Button size="sm" variant="outline" onClick={() => navigate("library")}>
+                            打开素材库
+                          </Button>
+                        }
+                      />
+                    )}
+                  </div>
+
                   {activeKf.candidates.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-[var(--wb-hairline-strong)] bg-[var(--wb-stage)] p-5 text-center text-xs text-[var(--wb-ink-3)]">
-                      暂无候选图
-                    </div>
+                    <PromptWorkspaceEmptyCard
+                      compact
+                      title="暂无候选图"
+                      description="点击右上角生成，或在素材库导入自备关键帧图片。"
+                      actions={
+                        <Button size="sm" variant="outline" onClick={() => navigate("library")}>
+                          <ImagePlus className="h-3.5 w-3.5" aria-hidden />
+                          去素材库导入
+                        </Button>
+                      }
+                    />
                   ) : (
                     <div className="m4-cand-grid-v2">
                       {activeKf.candidates.map((cand) => {
@@ -2931,91 +2878,46 @@ export function ImagesWorkspace({
                               {src ? (
                                 <img
                                   src={src}
-                                  alt={`${stripTechnicalEntityCodes(activeShot.displayName)} v${cand.version}c${cand.candidate}`}
+                                  alt={`${stripTechnicalEntityCodes(activeShot.displayName)} ${formatHumanCandidateTag(cand.version, cand.candidate)}`}
                                 />
                               ) : (
                                 <span className="text-xs text-[var(--wb-ink-3)]">暂无预览</span>
                               )}
                             </div>
                             <div className="m4-cand-tile__bar">
-                              <span className="m4-cand-tile__name font-mono">{`v${cand.version}c${cand.candidate}`}</span>
+                              <span className="m4-cand-tile__name">{formatHumanCandidateTag(cand.version, cand.candidate)}</span>
                               <span className={`m4-mini-tag ${stateInfo.tone}`}>{stateInfo.label}</span>
                             </div>
-                            <div className="m4-cand-tile__ops">
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant={cand.selected ? "default" : "outline"}
-                                data-testid={`step4-select-candidate-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handleCandidateSelect(cand)}
-                              >
-                                <Check className="h-3.5 w-3.5" aria-hidden />
-                                <span>选用</span>
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant={cand.humanState === "accepted" ? "default" : "outline"}
-                                data-testid={`step4-review-accept-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handleReviewCandidate(cand, "accepted")}
-                              >
-                                <Check className="h-3.5 w-3.5" aria-hidden />
-                                <span>通过</span>
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant="outline"
-                                data-testid={`step4-review-recheck-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handleReviewCandidate(cand, "needs-recheck")}
-                              >
-                                <Eye className="h-3.5 w-3.5" aria-hidden />
-                                <span>重看</span>
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant="outline"
-                                data-testid={`step4-review-reject-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handleReviewCandidate(cand, "rejected")}
-                              >
-                                <X className="h-3.5 w-3.5" aria-hidden />
-                                <span>淘汰</span>
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant="outline"
-                                data-testid={`step4-promote-ref-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handlePromoteCandidate(cand, "attach-as-ref")}
-                              >
-                                <ImagePlus className="h-3.5 w-3.5" aria-hidden />
-                                <span>设为参考</span>
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant="outline"
-                                data-testid={`step4-save-library-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handlePromoteCandidate(cand, "save-to-library")}
-                              >
-                                <FolderPlus className="h-3.5 w-3.5" aria-hidden />
-                                <span>存素材</span>
-                              </Button>
-                              {src && lightboxItems.length > 0 ? (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => {
-                                    const lbIdx = lightboxItems.findIndex((item) => item.src === src);
-                                    setLightboxState({ items: lightboxItems, initialIndex: lbIdx >= 0 ? lbIdx : 0 });
-                                  }}
-                                >
-                                  <Expand className="h-3.5 w-3.5" aria-hidden />
-                                  <span>放大</span>
-                                </Button>
-                              ) : null}
-                            </div>
+                            <PromptCandidateActionsBar
+                              idPrefix="step4"
+                              version={cand.version}
+                              candidate={cand.candidate}
+                              selected={Boolean(cand.selected)}
+                              accepted={cand.humanState === "accepted"}
+                              disabled={isReadOnly || candBusy}
+                              canPromoteRef
+                              onSelect={() => void handleCandidateSelect(cand)}
+                              onAccept={() => void handleReviewCandidate(cand, "accepted")}
+                              onRecheck={() => void handleReviewCandidate(cand, "needs-recheck")}
+                              onReject={() => void handleReviewCandidate(cand, "rejected")}
+                              onPromoteRef={() => void handlePromoteCandidate(cand, "attach-as-ref")}
+                              onSaveLibrary={() => void handlePromoteCandidate(cand, "save-to-library")}
+                              extraTrigger={
+                                src && lightboxItems.length > 0 ? (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      const lbIdx = lightboxItems.findIndex((item) => item.src === src);
+                                      setLightboxState({ items: lightboxItems, initialIndex: lbIdx >= 0 ? lbIdx : 0 });
+                                    }}
+                                  >
+                                    <Expand className="h-3.5 w-3.5" aria-hidden />
+                                    <span>放大</span>
+                                  </Button>
+                                ) : null
+                              }
+                            />
                           </article>
                         );
                       })}
@@ -3081,7 +2983,7 @@ export function ImagesWorkspace({
                     </div>
                     <div className="cc-kv-row">
                       <span className="cc-kv-label">模型</span>
-                      <span className="text-xs text-[var(--wb-ink)]">{draft.modelKey || "默认"}</span>
+                      <span className="text-xs text-[var(--wb-ink)]">{friendlyModelName(draft.modelKey, "image", "默认")}</span>
                     </div>
                   </div>
                   {activeKf.isOverridden ? (
@@ -3124,35 +3026,8 @@ export function ImagesWorkspace({
                       <span className="text-xs text-[var(--wb-ink)]">{workspace.styleMode === "reference" ? "参考定风" : "文字定风"}</span>
                     </div>
                   </div>
-                  <div className="m4-picked-frame">
-                    {pickedCandidateUrl && pickedCandidate ? (
-                      <button
-                        type="button"
-                        data-nav-item="preview-zoom"
-                        onClick={() => {
-                          if (lightboxItems.length > 0) {
-                            const pickedIndex = lightboxItems.findIndex((item) => item.src === pickedCandidateUrl);
-                            setLightboxState({ items: lightboxItems, initialIndex: pickedIndex >= 0 ? pickedIndex : 0 });
-                          }
-                        }}
-                        className="relative aspect-video w-full cursor-pointer border-0 bg-transparent p-0"
-                        aria-label="放大预览关键帧"
-                      >
-                        <img
-                          src={pickedCandidateUrl}
-                          alt={`${stripTechnicalEntityCodes(activeShot.displayName)} 关键帧成品`}
-                          className="h-full w-full object-cover"
-                        />
-                      </button>
-                    ) : (
-                      <div className="flex aspect-video w-full flex-col items-center justify-center gap-1 p-3 text-center text-xs text-[var(--wb-ink-3)]">
-                        <ImagePlus className="h-5 w-5" aria-hidden />
-                        <span>暂无成品</span>
-                      </div>
-                    )}
-                  </div>
                   <details className="m4-tech-details">
-                    <summary className="cursor-pointer text-xs text-[var(--wb-ink-2)]">文件信息</summary>
+                    <summary className="cursor-pointer text-xs text-[var(--wb-ink-2)]">排查信息</summary>
                     <div className="mt-1.5 flex flex-col gap-1 break-all font-mono text-[11px] text-[var(--wb-ink-3)]">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <span>
@@ -3246,7 +3121,7 @@ export function ImagesWorkspace({
                       />
                       <div className="flex max-h-56 flex-col gap-1 overflow-y-auto">
                         {filteredLibraryItems.length === 0 ? (
-                          <p className="px-1 py-2 text-[11px] text-[var(--wb-ink-3)]">暂无可用参考图</p>
+                          <p className="px-1 py-2 text-[12px] text-[var(--wb-ink-3)]">暂无可用参考图。先在素材库导入后即可在这里挑选，不影响当前草稿。</p>
                         ) : (
                           filteredLibraryItems.map((item) => (
                             <Button
@@ -3346,7 +3221,16 @@ export function ImagesWorkspace({
                 ) : null}
               </div>
               <div className="panel-body">
-                <p className="text-xs text-[var(--wb-ink-3)]">暂无参数</p>
+                <PromptWorkspaceEmptyCard
+                  compact
+                  title="暂无参数"
+                  description="选中一个分镜镜头的关键帧后，这里会显示模型、规格与参考图。"
+                  actions={
+                    <Button size="sm" variant="outline" onClick={() => navigate("storyboard")}>
+                      去分镜
+                    </Button>
+                  }
+                />
               </div>
             </>
           )}

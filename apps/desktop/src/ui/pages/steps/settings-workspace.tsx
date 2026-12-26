@@ -45,6 +45,7 @@ import {
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
 import { ExternalHandoffButton } from "../../components/workspace/external-handoff-button.js";
+import { ReadonlyBanner } from "../../components/workspace/readonly-banner.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import { consumeSettingEntityHandoff } from "../../lib/overview-generation-client.js";
@@ -1910,7 +1911,7 @@ export function SettingsWorkspace({
     }
   }
 
-  // ===== 旧测试桩 D25 回退写回逻辑 =====
+  // ===== 旧测试桩 D25 回退写回逻辑（受 tests/ui/settings-review.test.tsx 与 p1-ui-steps23.test.tsx 依赖，最小隔离保留，勿删） =====
   function buildWritePreview(extraContent: Record<string, string> = {}): {
     targets: Array<{ relPath: string; oldText: string; newText: string; reason: string }>;
     downstream: Array<{ relPath: string; oldText: string; newText: string; occurrence?: number }>;
@@ -2469,24 +2470,23 @@ export function SettingsWorkspace({
                   </button>
                 </div>
               </div>
-              <button
+              <Button
                 type="button"
-                className="icon-btn icon-btn--sm"
+                size="sm"
+                className="btn-primary"
                 aria-label="下一步"
                 title="下一步"
                 onClick={() => { navigate("storyboard"); }}
               >
-                <ArrowRight aria-hidden size={16} />
-              </button>
+                <span>下一步</span>
+                <ArrowRight aria-hidden size={14} />
+              </Button>
             </div>
           </div>
           {(isReadOnly || (view !== null && view.warnings && view.warnings.length > 0)) && (
             <div className="set-notice-strip">
               {isReadOnly && (
-                <div className="set-notice-warn" role="status" data-testid="settings-readonly-banner">
-                  <ShieldAlert aria-hidden size={13} />
-                  <span>只读模式：仅可查看，不可修改</span>
-                </div>
+                <ReadonlyBanner canExport={false} testId="settings-readonly-banner" />
               )}
               {view !== null && view.warnings && view.warnings.length > 0 && (
                 <div className="set-notice-warn" role="status" data-testid="settings-warnings">
@@ -2615,35 +2615,39 @@ export function SettingsWorkspace({
               </div>
               <div className="ws-toolbar-right">
                 <ExternalHandoffButton target="step2" testId="settings-handoff-btn" />
-                <button
-                  type="button"
-                  className="icon-btn icon-btn--sm"
-                  title="放弃改动"
-                  aria-label="放弃改动"
-                  data-testid="settings-discard"
-                  disabled={isReadOnly || !dirty || saving}
-                  onClick={() => {
-                    clearHotExitStash(stashKey);
-                    setDraft(clone(baseline));
-                  }}
-                >
-                  <RotateCcw aria-hidden size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn icon-btn--sm"
-                  title="保存草稿"
-                  aria-label="保存草稿"
-                  data-testid="settings-save-draft"
-                  disabled={isReadOnly || !dirty || saving}
-                  onClick={() => {
-                    if (draft === null) return;
-                    saveHotExitStash(stashKey, { draft });
-                    setBanner("草稿已保存");
-                  }}
-                >
-                  <Save aria-hidden size={15} />
-                </button>
+                <div className="flex items-center gap-2 mx-1" role="group" aria-label="草稿操作">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    title="放弃改动"
+                    aria-label="放弃改动"
+                    data-testid="settings-discard"
+                    disabled={isReadOnly || !dirty || saving}
+                    onClick={() => {
+                      clearHotExitStash(stashKey);
+                      setDraft(clone(baseline));
+                    }}
+                  >
+                    <RotateCcw aria-hidden size={14} />
+                    <span>放弃改动</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    title="保存草稿"
+                    aria-label="保存草稿"
+                    data-testid="settings-save-draft"
+                    disabled={isReadOnly || !dirty || saving}
+                    onClick={() => {
+                      if (draft === null) return;
+                      saveHotExitStash(stashKey, { draft });
+                      setBanner("草稿已保存");
+                    }}
+                  >
+                    <Save aria-hidden size={14} />
+                    <span>保存草稿</span>
+                  </button>
+                </div>
                 <Button
                   type="button"
                   size="sm"
@@ -2749,15 +2753,17 @@ export function SettingsWorkspace({
                     )}
                   </div>
                 </div>
-                <button
+                <Button
                   type="button"
-                  className="icon-btn icon-btn--sm"
+                  size="sm"
+                  className="btn-primary"
                   aria-label="下一步"
                   title="下一步"
                   onClick={() => { navigate("storyboard"); }}
                 >
-                  <ArrowRight aria-hidden size={16} />
-                </button>
+                  <span>下一步</span>
+                  <ArrowRight aria-hidden size={14} />
+                </Button>
               </div>
             </div>
 
@@ -2771,10 +2777,7 @@ export function SettingsWorkspace({
             {(isReadOnly || banner !== null || stashedConflict !== null || writeStatus !== null || compare.length >= 2 || (view.warnings && view.warnings.length > 0)) && (
               <div className="set-notice-strip">
                 {isReadOnly && (
-                  <div className="set-notice-warn" role="status" data-testid="settings-readonly-banner">
-                    <ShieldAlert aria-hidden size={13} />
-                    <span>只读模式：仅可查看，不可修改</span>
-                  </div>
+                  <ReadonlyBanner canExport={false} testId="settings-readonly-banner" />
                 )}
                 {stashedConflict !== null && (
                   <div className="set-notice-warn flex flex-wrap items-center gap-2" role="status" data-testid="settings-stash-conflict-banner">
@@ -3479,7 +3482,7 @@ export function SettingsWorkspace({
                           <ReferenceTile
                             label="人物基底图"
                             image={formalImageOf(settingMedia[mediaKeyOf("foundation", current.id)], current.image)}
-                            emptyHint="未定妆"
+                            emptyHint="尚未定妆，可点击生图或导入自备图（不影响文字设定）"
                             projectRoot={projectRoot}
                             adoptDisabled={isReadOnly}
                             onOpen={(trigger) => openZoom(formalImageOf(settingMedia[mediaKeyOf("foundation", current.id)], current.image), `${current.name} · 人物基底图`, trigger)}
@@ -3505,7 +3508,7 @@ export function SettingsWorkspace({
                             <ReferenceTile
                               label="当前状态图"
                               image={formalImageOf(settingMedia[mediaKeyOf("state", currentState.id)])}
-                              emptyHint="未定妆"
+                              emptyHint="尚未定妆，可点击生图或导入自备图（不影响文字设定）"
                               projectRoot={projectRoot}
                               adoptDisabled={isReadOnly}
                               onOpen={(trigger) => openZoom(formalImageOf(settingMedia[mediaKeyOf("state", currentState.id)]), `${current.name} · ${currentState.name}`, trigger)}
@@ -3541,7 +3544,7 @@ export function SettingsWorkspace({
                           <ReferenceTile
                             label="场景基底图"
                             image={formalImageOf(settingMedia[mediaKeyOf("scene-foundation", current.id)], current.image)}
-                            emptyHint="未定妆"
+                            emptyHint="尚未定妆，可点击生图或导入自备图（不影响文字设定）"
                             projectRoot={projectRoot}
                             adoptDisabled={isReadOnly}
                             onOpen={(trigger) => openZoom(formalImageOf(settingMedia[mediaKeyOf("scene-foundation", current.id)], current.image), `${current.name} · 场景主图`, trigger)}
@@ -3567,7 +3570,7 @@ export function SettingsWorkspace({
                             <ReferenceTile
                               label="场景角度图"
                               image={formalImageOf(settingMedia[mediaKeyOf("angle", currentAngle.id)])}
-                              emptyHint="未定妆"
+                              emptyHint="尚未定妆，可点击生图或导入自备图（不影响文字设定）"
                               projectRoot={projectRoot}
                               adoptDisabled={isReadOnly}
                               onOpen={(trigger) => openZoom(formalImageOf(settingMedia[mediaKeyOf("angle", currentAngle.id)]), `${current.name} · ${currentAngle.name}`, trigger)}
@@ -3602,7 +3605,7 @@ export function SettingsWorkspace({
                         <ReferenceTile
                           label="道具图"
                           image={formalImageOf(settingMedia[mediaKeyOf("prop", current.id)], current.image)}
-                          emptyHint="未定妆"
+                          emptyHint="尚未定妆，可点击生图或导入自备图（不影响文字设定）"
                           projectRoot={projectRoot}
                           adoptTestId="settings-adopt-prop"
                           adoptDisabled={isReadOnly}
@@ -3631,7 +3634,7 @@ export function SettingsWorkspace({
                         <ReferenceTile
                           label="风格图"
                           image={formalImageOf(settingMedia[mediaKeyOf("style", current.id)], current.image)}
-                          emptyHint="未定妆"
+                          emptyHint="尚未定妆，可点击生图或导入自备图（不影响文字设定）"
                           projectRoot={projectRoot}
                           adoptTestId="settings-adopt-style"
                           adoptDisabled={isReadOnly}
@@ -3683,12 +3686,25 @@ export function SettingsWorkspace({
                           <div className="cc-sec__body set-cand-list">
                             {activeCandidates.map((cand) => {
                               const relPath = cand.relativePath;
+                              const thumbSrc = relPath ? mediaFileUrl(relPath, projectRoot) : "";
                               const candTitle = displayFriendlyMediaTitle(cand.fileName, activeMediaTarget.label, cand.version, cand.candidate);
                               return (
                                 <div key={`${cand.version}-${cand.candidate}-${cand.fileName}`} className="set-cand-item" data-testid="settings-candidate-item">
+                                  {thumbSrc ? (
+                                    <img
+                                      src={thumbSrc}
+                                      alt={candTitle}
+                                      className="set-cand-thumb"
+                                      data-testid="settings-candidate-thumb"
+                                    />
+                                  ) : (
+                                    <div className="flex aspect-video w-full items-center justify-center rounded-md bg-[var(--wb-stage)] text-xs text-[var(--wb-ink-3)]">
+                                      <ImageIcon aria-hidden size={18} />
+                                    </div>
+                                  )}
                                   <div className="set-cand-head">
                                     <span className="set-cand-name" title={candTitle}>{candTitle}</span>
-                                    <span className="set-cand-ver m3-sans-num">v{String(cand.version).padStart(3, "0")} c{String(cand.candidate).padStart(2, "0")}</span>
+                                    <span className="set-cand-ver m3-sans-num">{`第 ${cand.version} 版 · 候选 ${cand.candidate}`}</span>
                                   </div>
                                   <div className="set-cand-ops">
                                     <Button
@@ -3744,7 +3760,12 @@ export function SettingsWorkspace({
                       <details open className="set-side-card" data-testid="settings-uses">
                         <summary className="set-side-summary">下游引用 {current.uses.length} 处</summary>
                         {current.uses.length === 0 ? (
-                          <p className="set-empty">暂无引用</p>
+                          <div className="set-empty">
+                            <p>暂无下游镜头引用。去分镜里绑定该设定后会自动统计，不会影响当前设定。</p>
+                            <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => navigate("storyboard")}>
+                              前往第 3 步分镜
+                            </Button>
+                          </div>
                         ) : (
                           <div className="set-shot-list" data-testid="settings-linked-shots">
                             {current.uses.map((use) => (

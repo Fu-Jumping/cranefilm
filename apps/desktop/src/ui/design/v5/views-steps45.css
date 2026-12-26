@@ -787,14 +787,31 @@
 .m4-cand-tile__ops {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-/* === 7. 空态与报错卡片 & 右栏参考列表 === */
+.m4-cand-more {
+  position: relative;
+  margin-inline-start: auto;
+}
+
+.m4-cand-more__menu {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 6px);
+  z-index: 48;
+  min-inline-size: 136px;
+}
+
+.m4-cand-more__menu[hidden] {
+  display: none;
+}
+
+/* === 7. 空态三要素卡片 & 右栏参考列表 === */
 .m4-empty-card {
   margin-block: 24px;
-  padding: 28px 20px;
+  padding: 24px 20px;
   border-radius: 10px;
   border: 1px dashed var(--wb-hairline-strong);
   background: var(--wb-stage);
@@ -802,7 +819,43 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+}
+
+.m4-empty-card--compact {
+  margin-block: 0;
+  padding: 16px 14px;
+}
+
+.m4-empty-card__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--wb-ink);
+}
+
+.m4-empty-card__desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--wb-ink-2);
+}
+
+.m4-empty-card__safety {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--wb-ink-3);
+}
+
+.m4-empty-card__actions {
+  margin-block-start: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
 .m4-picked-frame {

@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 import { invalidateWorkspaceDocuments } from "../../components/workspace/workspace-selection.js";
 import { desktopClient } from "../../lib/api-client.js";
 import { getOpenSummary, setOpenSummary, subscribeOpenSummary } from "../../lib/session-store.js";
-import { STRUCTURE_COPY } from "../../lib/structure-edit-view.js";
+import { STRUCTURE_COPY, type StructureAction } from "../../lib/structure-edit-view.js";
 import { StructureEditPanel } from "../workbench/structure-edit-panel.js";
 
 export interface StructureEditSectionProps {
@@ -13,10 +13,19 @@ export interface StructureEditSectionProps {
   onApplied?: () => void;
   contextLabel?: string;
   defaultOpen?: boolean;
+  initialAction?: StructureAction;
+  initialSegmentNumber?: number;
 }
 
 /** 文档区顶部的结构编辑入口；限高滚动，展开后也不挤占正文阅读区。 */
-export function StructureEditSection({ shotId, onApplied, contextLabel, defaultOpen = false }: StructureEditSectionProps) {
+export function StructureEditSection({
+  shotId,
+  onApplied,
+  contextLabel,
+  defaultOpen = false,
+  initialAction,
+  initialSegmentNumber,
+}: StructureEditSectionProps) {
   const projectRoot = useSyncExternalStore(subscribeOpenSummary, getOpenSummary)?.projectRoot ?? "";
   const applied = (): void => {
     const startedRoot = getOpenSummary()?.projectRoot ?? null;
@@ -42,11 +51,13 @@ export function StructureEditSection({ shotId, onApplied, contextLabel, defaultO
       <div className="max-h-[min(46vh,26rem)] overflow-y-auto">
         <StructureEditPanel
           // 换项目或换镜头即重建编辑器：表单目标、预览与回执都只属于当前项目与镜头。
-          key={`${projectRoot}::${shotId}`}
+          key={`${projectRoot}::${shotId}::${initialAction ?? "default"}::${initialSegmentNumber ?? "none"}`}
           variant="workspace"
           shotId={shotId}
           defaultOpen={defaultOpen}
           onApplied={applied}
+          {...(initialAction !== undefined ? { initialAction } : {})}
+          {...(initialSegmentNumber !== undefined ? { initialSegmentNumber } : {})}
           {...(contextLabel !== undefined ? { contextLabel } : {})}
         />
       </div>

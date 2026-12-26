@@ -807,7 +807,7 @@ describe("D63 Wave 2 · 第 5 步视频工作台与派发弹窗门禁", () => {
 
     const checkbox = await screen.findByTestId("dispatch-skip-keyframe-gate");
     await waitFor(() =>
-      expect(screen.getByTestId("gen-ext-quote-credits")).toHaveTextContent("预计消耗：0 积分（本地模拟）"),
+      expect(screen.getByTestId("gen-ext-quote-credits")).toHaveTextContent("预计消耗：0 积分（试跑不扣费）"),
     );
     fireEvent.click(checkbox);
     expect(checkbox).toBeChecked();

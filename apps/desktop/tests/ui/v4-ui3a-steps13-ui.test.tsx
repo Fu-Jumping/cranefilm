@@ -434,7 +434,7 @@ describe("UI-3A：StepPage 拆壳 + Step 1/Step 3 重建与质量门禁", () => 
 
     // 1. 验证右栏目录与工具栏统计（原型单行工具栏以「N 场 / M 人」取代旧字数摘要）
     expect(screen.getByTestId("planning-context-rail")).toBeInTheDocument();
-    expect(screen.getByTestId("script-stats")).toHaveTextContent(/\d+ 场 · \d+ 人/);
+    expect(screen.getByTestId("script-stats")).toHaveTextContent(/\d+ 场 · (?:暂无对白角色|\d+ 名对白角色)/u);
 
     // 2. 故事内核结构化卡片（含状态变化曲线 + 热退暂存恢复）直接保存
     await user.click(screen.getByText("故事内核"));

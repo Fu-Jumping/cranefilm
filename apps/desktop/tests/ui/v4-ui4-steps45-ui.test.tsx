@@ -5,7 +5,7 @@
 // - 读取真实 /api/generation/platform-status（真实渠道 vs 模拟模式，严禁假称不扣费）、extraParams 透传、CropDialog 读取 crops.at(-1)；
 // - 通用「确认仍用」消标、Escape 关弹窗不越权、dirty===true 才注册离开守卫、projectRoot 并发切换防竞态、零 24-hex/.md/左彩条/空 src=""。
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIBTV_IMAGE_MODELS, LIBTV_VIDEO_MODELS, MODE_TYPE_LABELS } from "cranefilm/lib/libtv/model-catalog";
 
@@ -586,8 +586,9 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
     expect(screen.getByTestId("step5-duration-diff-pill")).toHaveTextContent("计划 9s · 生成 6s · 差 -3s");
     expect(screen.getByTestId("step5-proportional-durations")).toHaveTextContent("等比分配 2 / 4s");
 
-    // 2. Minor 1: 非 frames2video 默认 mixed2video 显示 {{Mixed 1}}，切到 frames2video 才锁定首尾帧
-    expect(screen.getByTestId("reference-slot-1")).toHaveTextContent("{{Mixed 1}}");
+    // 2. Minor 1: 非 frames2video 默认 mixed2video 保留 {{Mixed 1}} 悬停说明，展示大白话「参考图 1」，切到 frames2video 才锁定首尾帧
+    expect(screen.getByTestId("reference-slot-1")).toHaveTextContent("参考图 1");
+    expect(within(screen.getByTestId("reference-slot-1")).getByTitle(/\{\{Mixed 1\}\}/u)).toBeInTheDocument();
     expect(screen.queryByTestId("ref-role-first-frame")).not.toBeInTheDocument();
 
     // M1：Step 5 视频候选通过/重看/淘汰 + 选用即时同步为已选用
@@ -683,6 +684,7 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
     const { rerender } = render(<ImagesWorkspace projectRoot="/projects/project-a" />);
     expect(await screen.findByTestId("step4-shot-shot-a")).toHaveTextContent("项目A镜头");
 
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
     rerender(<ImagesWorkspace projectRoot="/projects/project-b" />);
     expect(await screen.findByTestId("step4-shot-shot-b")).toHaveTextContent("项目B新镜头");
@@ -726,6 +728,7 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
     expect(await screen.findByTestId("images-workspace")).toBeInTheDocument();
 
     // 后移第 1 张：林澈定妆参考 ↔ 木门廊参考 互换，必须送最新顺序给 step4/preview 且槽位显示不可回弹
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
     await waitFor(() => expect(step4PreviewBodies.length).toBeGreaterThan(0));
     const afterMoveRefs = (step4PreviewBodies.at(-1)!.referenceOrder as Array<{ id: string }>);
@@ -766,6 +769,7 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
     render(<VideosWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
     expect(await screen.findByTestId("videos-workspace")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
     await waitFor(() => expect(step5PreviewBodies.length).toBeGreaterThan(0));
     expect((step5PreviewBodies.at(-1)!.referenceOrder as Array<{ id: string }>).map((r) => r.id)).toEqual(["ref-002", "ref-001"]);
@@ -1593,6 +1597,7 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
     render(<ImagesWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
     expect(await screen.findByTestId("images-workspace")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
     expect(await screen.findByTestId("step4-banner")).toHaveTextContent("参考顺序保存失败：磁盘已满无法保存");
 
@@ -1622,6 +1627,7 @@ describe("V4-UI4 Step 4 & Step 5 暗房三栏、65 模型、真实平台与并�
     render(<VideosWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
     expect(await screen.findByTestId("step5-workflow-badge")).toHaveTextContent("· 跳过");
 
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
     expect(await screen.findByTestId("step5-banner")).toHaveTextContent("参考顺序保存失败：写入被拒绝");
 

@@ -1,7 +1,7 @@
 // Step 5 视频提示词工作台（单列流畅版）：
 // - 左栏：可折展 3 级目录树（场 → 镜头组 → 镜头）+ 时长与状态徽章；
-// - 中栏：镜头头 + 计划/生成时长差 + 4 个顺序面板（前段 / 动作链 / 收尾 / 生成）+ 衔接帧预览与四态候选视频；
-// - 右栏：参数面板（视频模型 + 参考槽位与 frames2video 首尾帧锁 + 跳转）。
+// - 中栏：镜头头 + 计划/生成时长差 + 前段 / 动作链 / 收尾 / 生成与成品预览；
+// - 右栏：参数面板（视频模型 + 紧凑参考槽位与 frames2video 首尾帧锁 + 跳转）。
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
@@ -12,14 +12,11 @@ import {
   ClipboardList,
   Copy,
   ExternalLink,
-  Eye,
   Film,
   Folder,
-  FolderPlus,
   GitCompare,
   Image as ImageIcon,
   Layers,
-  Lock,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -57,6 +54,7 @@ import {
   ExternalFilesChangedBanner,
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
+import { ReadonlyBanner } from "../../components/workspace/readonly-banner.js";
 import { hasOpenModalDialog, isImeComposing } from "../../lib/keyboard-guards.js";
 import { mediaFileUrl } from "../../lib/media-files.js";
 import {
@@ -76,6 +74,23 @@ import { navigate, registerNavigationGuard } from "../../lib/router.js";
 import { refreshShellStatus, useWriteMode } from "../../lib/shell-status.js";
 import { useNarrowViewport } from "../../lib/use-narrow-viewport.js";
 import { cn } from "../../lib/utils.js";
+import {
+  candidateStateBadge,
+  formatHumanCandidateTag,
+  formatUnlinkedRefLabel,
+  friendlyGroupLabel,
+  friendlyModelName,
+  friendlySceneLabel,
+  isLegacyMissingEndpointError,
+  normalizePromptTextForCompare,
+  PromptCandidateActionsBar,
+  promptSlotsEqual,
+  PromptWorkspaceEmptyCard,
+  stripTechnicalEntityCodes,
+  syncBadgeText,
+  toAttachedSlots,
+  toPromptSlots,
+} from "./prompt-workspace-shared.js";
 
 const STEP5_MASTER_SHEET_REL_PATH = "05_视频生成/00_视频发片提示词总单.md";
 
@@ -83,34 +98,6 @@ function withStep5MasterAnchor(relPath: string, shotId: string): string {
   const norm = relPath.replace(/\\/gu, "/");
   if (norm.includes("#") || norm !== STEP5_MASTER_SHEET_REL_PATH) return norm;
   return `${norm}#${shotId}`;
-}
-
-function isLegacyMissingEndpointError(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { status?: unknown }).status === 404;
-}
-
-function candidateStateBadge(
-  humanState: string,
-  fallbackLabel?: string,
-  selected?: boolean,
-  reviewStatusLabel?: string,
-): { label: string; tone: string } {
-  if (fallbackLabel === "已淘汰" || reviewStatusLabel === "不采用") {
-    return { label: "已淘汰", tone: "m4-mini-tag--bad" };
-  }
-  if (humanState === "needs-recheck") {
-    return { label: "待重看", tone: "m4-mini-tag--warn" };
-  }
-  if (selected === true) {
-    return { label: "已选用", tone: "m4-mini-tag--ok" };
-  }
-  if (humanState === "accepted") {
-    return { label: "已通过", tone: "m4-mini-tag--accent" };
-  }
-  if (humanState === "waiting" || humanState === "unreviewed") {
-    return { label: "待审", tone: "" };
-  }
-  return { label: fallbackLabel || "待审", tone: "" };
 }
 
 interface Step5Draft {
@@ -127,10 +114,6 @@ interface Step5Draft {
   assembledPrompt: string;
   manualFullPromptEdited: boolean;
   referenceOrder: PromptReferenceSlot[];
-}
-
-function normalizePromptTextForCompare(text: string): string {
-  return text.replace(/\r\n/gu, "\n").trim();
 }
 
 function step5StructuredCandidates(
@@ -201,36 +184,6 @@ function draftFromShot(shot: Step5ShotWorkspaceView): Step5Draft {
   return baseDraft;
 }
 
-function toAttachedSlots(slots: readonly PromptReferenceSlot[]): AttachedReferenceSlot[] {
-  return slots.map((s) => ({
-    id: s.id,
-    ...(s.referenceId ? { referenceId: s.referenceId } : {}),
-    ...(s.cropId ? { cropId: s.cropId } : {}),
-    path: s.path,
-    sha256: s.sha256,
-    title: stripTechnicalEntityCodes(s.title),
-    intent: s.intent,
-    ...(s.characterSubtype ? { characterSubtype: s.characterSubtype } : {}),
-    strength: s.strength,
-    ...(s.realisticFaceNotice ? { realisticFaceNotice: s.realisticFaceNotice } : {}),
-  }));
-}
-
-function toPromptSlots(slots: readonly AttachedReferenceSlot[]): PromptReferenceSlot[] {
-  return slots.map((s) => ({
-    id: s.id,
-    ...(s.referenceId ? { referenceId: s.referenceId } : {}),
-    ...(s.cropId ? { cropId: s.cropId } : {}),
-    path: s.path,
-    sha256: s.sha256,
-    title: s.title,
-    intent: s.intent,
-    ...(s.characterSubtype ? { characterSubtype: s.characterSubtype } : {}),
-    strength: s.strength,
-    ...(s.realisticFaceNotice ? { realisticFaceNotice: s.realisticFaceNotice } : {}),
-  }));
-}
-
 function detectLocalSoundConflicts(text: string, constraints: SoundSubtitleConstraints): string[] {
   const conflicts: string[] = [];
   const bodyWithoutNoMusic = text.replace(/无配乐/gu, "");
@@ -246,44 +199,6 @@ function detectLocalSoundConflicts(text: string, constraints: SoundSubtitleConst
   return conflicts;
 }
 
-function friendlySceneLabel(sceneId: string): string {
-  const num = sceneId.match(/(\d+)/u)?.[1];
-  return num ? `第 ${Number.parseInt(num, 10)} 场` : "当前场次";
-}
-
-function friendlyGroupLabel(groupId: string): string {
-  const num = groupId.match(/(\d+)/u)?.[1];
-  return num ? `镜头组 ${num}` : "镜头组";
-}
-
-function stripTechnicalEntityCodes(text: string): string {
-  return text.replace(/\b(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}\b/giu, "已绑定设定");
-}
-
-function formatUnlinkedRefLabel(token: string, name: string): string {
-  const mdMatch = token.match(/^\[([^\]]+)\]\(ref:[^)]*\)$/u);
-  if (mdMatch) {
-    const inner = stripTechnicalEntityCodes(mdMatch[1]!).replace(/^@/u, "").trim();
-    const cleanName = stripTechnicalEntityCodes(name).trim();
-    return cleanName || inner || "设定";
-  }
-  if (/\b(?:chr|scn|sta|ang|prop|sty)-[0-9a-f]{24}\b/iu.test(token)) {
-    const cleanName = stripTechnicalEntityCodes(name).trim();
-    return cleanName || stripTechnicalEntityCodes(token).trim() || "设定";
-  }
-  return stripTechnicalEntityCodes(token).trim() || stripTechnicalEntityCodes(name).trim() || "设定";
-}
-
-function syncBadgeText(state: Step5ShotWorkspaceView["syncState"]): { text: string; tone: string } {
-  if (state === "manual-upstream-changed") {
-    return { text: "上游有新变动", tone: "m4-mini-tag m4-mini-tag--warn" };
-  }
-  if (state === "manual-locked") {
-    return { text: "手改锁定", tone: "m4-mini-tag m4-mini-tag--accent" };
-  }
-  return { text: "自动同步", tone: "m4-toolbar-meta" };
-}
-
 function formatVideoModeLabel(modeType: string | undefined): string {
   if (modeType === "mixed2video") return "多图参考";
   if (modeType === "frames2video") return "首尾帧";
@@ -292,21 +207,53 @@ function formatVideoModeLabel(modeType: string | undefined): string {
   return modeType || "默认";
 }
 
-function formatStep5GateText(gate: Step5ShotWorkspaceView["keyframeGate"]): string {
+function classifyUnreviewedKeyframes(
+  gate: Step5ShotWorkspaceView["keyframeGate"],
+  shotId: string,
+  hasCandidateMap: ReadonlyMap<string, boolean>,
+): { known: boolean; missingCount: number; pendingReviewCount: number } {
+  let missingCount = 0;
+  let pendingReviewCount = 0;
+  let knownCount = 0;
+  for (const kfId of gate.unreviewedKeyframeIds) {
+    const key = `${shotId}::${kfId}`;
+    if (!hasCandidateMap.has(key)) continue;
+    knownCount += 1;
+    if (hasCandidateMap.get(key)) pendingReviewCount += 1;
+    else missingCount += 1;
+  }
+  return {
+    known: knownCount > 0 && knownCount === gate.unreviewedKeyframeIds.length,
+    missingCount,
+    pendingReviewCount,
+  };
+}
+
+function formatStep5GateText(
+  gate: Step5ShotWorkspaceView["keyframeGate"],
+  shotId?: string,
+  hasCandidateMap?: ReadonlyMap<string, boolean>,
+): string {
   if (gate.unreviewedKeyframeIds.length > 0) {
-    return `第 4 步有 ${gate.unreviewedKeyframeIds.length} 张关键帧待审`;
+    if (shotId && hasCandidateMap && hasCandidateMap.size > 0) {
+      const info = classifyUnreviewedKeyframes(gate, shotId, hasCandidateMap);
+      if (info.known) {
+        if (info.missingCount > 0 && info.pendingReviewCount === 0) {
+          return `第 4 步有 ${info.missingCount} 张关键帧待生成（尚未出图）`;
+        }
+        if (info.pendingReviewCount > 0 && info.missingCount === 0) {
+          return `第 4 步有 ${info.pendingReviewCount} 张关键帧待审图`;
+        }
+        if (info.missingCount > 0 && info.pendingReviewCount > 0) {
+          return `第 4 步有 ${info.missingCount} 张关键帧待生成、${info.pendingReviewCount} 张待审图`;
+        }
+      }
+    }
+    return `第 4 步有 ${gate.unreviewedKeyframeIds.length} 张关键帧待生成或待审`;
   }
   return stripTechnicalEntityCodes(gate.message)
     .replace(/[（(]keyframe-\d+[）)]/giu, "")
     .replace(/，建议确认后再提交生成；勾选确认后仍可继续。?/u, "");
-}
-
-function promptSlotsEqual(a: readonly PromptReferenceSlot[], b: readonly PromptReferenceSlot[]): boolean {
-  if (a.length !== b.length) return false;
-  return a.every((slot, idx) => {
-    const other = b[idx];
-    return other !== undefined && slot.id === other.id && slot.path === other.path && slot.sha256 === other.sha256;
-  });
 }
 
 function readStep5Ratio(params: Record<string, unknown> | undefined, fallback: string): string {
@@ -573,6 +520,37 @@ export function VideosWorkspace({
   const [lastSnapshotRelPath, setLastSnapshotRelPath] = useState<string | null>(null);
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
   const [libraryQuery, setLibraryQuery] = useState("");
+  const [step4HasCandidateMap, setStep4HasCandidateMap] = useState<Map<string, boolean>>(() => new Map());
+
+  useEffect(() => {
+    if (!workspace || loadedRoot !== projectRoot) return;
+    const hasBlockedGate = workspace.shots.some(
+      (s) => !s.keyframeGate.passed && s.keyframeGate.unreviewedKeyframeIds.length > 0,
+    );
+    if (!hasBlockedGate) {
+      setStep4HasCandidateMap(new Map());
+      return;
+    }
+    let cancelled = false;
+    void promptClient
+      .getStep4()
+      .then((step4Data) => {
+        if (cancelled || !mountedRef.current || rootRef.current !== projectRoot) return;
+        const map = new Map<string, boolean>();
+        for (const shot of step4Data.shots ?? []) {
+          for (const kf of shot.keyframes ?? []) {
+            map.set(`${shot.shotId}::${kf.id}`, (kf.candidates?.length ?? 0) > 0);
+          }
+        }
+        setStep4HasCandidateMap(map);
+      })
+      .catch(() => {
+        if (!cancelled && mountedRef.current) setStep4HasCandidateMap(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace, loadedRoot, projectRoot]);
   const shouldScrollPickerRef = useRef(false);
 
   useEffect(() => {
@@ -1520,7 +1498,7 @@ export function VideosWorkspace({
             }
           : prev,
       );
-      setBanner({ tone: "ok", text: `已选用 v${cand.version}c${cand.candidate}` });
+      setBanner({ tone: "ok", text: `已选用 ${formatHumanCandidateTag(cand.version, cand.candidate)}` });
     } catch (error: unknown) {
       if (!mountedRef.current || selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1601,7 +1579,7 @@ export function VideosWorkspace({
             }
           : prev,
       );
-      setBanner({ tone: "ok", text: `已标记 v${cand.version}c${cand.candidate} 为「${nextHumanLabel}」` });
+      setBanner({ tone: "ok", text: `已标记 ${formatHumanCandidateTag(cand.version, cand.candidate)} 为「${nextHumanLabel}」` });
     } catch (error: unknown) {
       if (!mountedRef.current || selSeq !== selectionSeqRef.current || seq !== loadSeqRef.current || rootRef.current !== startedRoot) return;
       setBanner({ tone: "error", text: error instanceof Error ? error.message : String(error) });
@@ -1786,7 +1764,16 @@ export function VideosWorkspace({
               <span className="m4-toolbar-meta">0 镜</span>
             </div>
             <div className="panel-body">
-              <p className="p-2 text-xs text-[var(--wb-ink-3)]">暂无镜头</p>
+              <PromptWorkspaceEmptyCard
+                compact
+                title="暂无镜头"
+                description="先在第 3 步建立镜头，此处会自动列出视频生成任务。"
+                actions={
+                  <Button size="sm" variant="outline" onClick={() => navigate("storyboard")}>
+                    前往第 3 步分镜
+                  </Button>
+                }
+              />
             </div>
           </aside>
 
@@ -1794,29 +1781,33 @@ export function VideosWorkspace({
             <div className="ws-center-scroll">
               <div className="m4-center-stack">
                 {isErrorState ? (
-                  <div className="m4-empty-card" data-testid="videos-workspace-error">
-                    <p className="text-xs text-[var(--wb-danger)]">{loadError}</p>
-                    <div className="mt-3 flex justify-center gap-2">
+                  <PromptWorkspaceEmptyCard
+                    testId="videos-workspace-error"
+                    title="未能读取视频工作台"
+                    description={loadError ?? "读取失败，请重试。"}
+                    actions={
                       <Button size="sm" onClick={() => void loadWorkspace()}>
                         重试
                       </Button>
-                    </div>
-                  </div>
+                    }
+                  />
                 ) : (
-                  <div className="m4-empty-card" data-testid="videos-workspace-empty">
-                    <p className="text-xs text-[var(--wb-ink-2)]">
-                      暂无分镜镜头
-                    </p>
-                    <div className="mt-3 flex justify-center gap-2">
-                      <Button size="sm" variant="outline" onClick={() => navigate("storyboard")}>
-                        去分镜
-                      </Button>
-                      <Button size="sm" variant="outline" onClick={() => void loadWorkspace()}>
-                        <RefreshCw size={13} className="size-3.5" aria-hidden />
-                        刷新
-                      </Button>
-                    </div>
-                  </div>
+                  <PromptWorkspaceEmptyCard
+                    testId="videos-workspace-empty"
+                    title="暂无分镜镜头"
+                    description="先在第 3 步创建场次与镜头，这里就会自动生成对应的视频提示词卡片。"
+                    actions={
+                      <>
+                        <Button size="sm" onClick={() => navigate("storyboard")}>
+                          去分镜
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => void loadWorkspace()}>
+                          <RefreshCw size={13} className="size-3.5" aria-hidden />
+                          刷新
+                        </Button>
+                      </>
+                    }
+                  />
                 )}
               </div>
             </div>
@@ -2003,12 +1994,7 @@ export function VideosWorkspace({
       />
 
       {isReadOnly ? (
-        <div className="m4-notice-bar m4-notice-bar--warn" data-testid="step5-readonly-banner">
-          <span className="flex items-center gap-1.5">
-            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span>只读模式：仅可查看与复制</span>
-          </span>
-        </div>
+        <ReadonlyBanner canExport={false} testId="step5-readonly-banner" />
       ) : null}
 
       {/* 待重看消标提示与时长/反馈条 */}
@@ -2192,7 +2178,15 @@ export function VideosWorkspace({
                                             : hasSelected
                                               ? "已选"
                                               : !shot.keyframeGate.passed
-                                                ? "帧未审"
+                                                ? (() => {
+                                                    const info = classifyUnreviewedKeyframes(shot.keyframeGate, shot.shotId, step4HasCandidateMap);
+                                                    if (info.known) {
+                                                      return info.missingCount > 0 && info.pendingReviewCount === 0
+                                                        ? "缺关键帧"
+                                                        : "帧待审";
+                                                    }
+                                                    return "帧未就绪";
+                                                  })()
                                                 : shot.candidates.length > 0
                                                   ? "待选片"
                                                   : "待生成";
@@ -2455,26 +2449,7 @@ export function VideosWorkspace({
                     <ChevronDown size={14} className="cc-sec__chevron" aria-hidden />
                     <span className="cc-sec__title">收尾</span>
                   </button>
-                  <div className="cc-sec__actions">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      data-testid="step5-tail-copy-prompt"
-                      onClick={() => {
-                        void copyTextToClipboard(liveAssembledPrompt).then((copied) => {
-                          if (copied) {
-                            setCopiedAction("prompt");
-                            setBanner({ tone: "ok", text: "已复制" });
-                          } else {
-                            setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
-                          }
-                        });
-                      }}
-                    >
-                      <Copy className="h-3.5 w-3.5" aria-hidden />
-                      <span>复制</span>
-                    </Button>
-                  </div>
+                  <div className="cc-sec__actions" />
                 </div>
                 <div className="cc-sec__body">
                   <div className="m4-field-row">
@@ -2688,7 +2663,7 @@ export function VideosWorkspace({
                   {!activeShot.keyframeGate.passed ? (
                     <>
                       <div className="m4-notice-bar m4-notice-bar--warn" data-testid="step5-gate-warning">
-                        <span>{formatStep5GateText(activeShot.keyframeGate)}</span>
+                        <span>{formatStep5GateText(activeShot.keyframeGate, activeShot.shotId, step4HasCandidateMap)}</span>
                         <div className="flex items-center gap-1.5">
                           <Button
                             size="sm"
@@ -2899,8 +2874,8 @@ export function VideosWorkspace({
                         <Button
                           size="sm"
                           variant="outline"
-                          title="复制执行卡与负面限制"
-                          aria-label="复制执行卡与负面限制"
+                          title="复制参考图顺序与限制清单"
+                          aria-label="复制参考清单"
                           data-testid="step5-copy-canvas-card"
                           onClick={() => {
                             const live = buildLiveStep5CopyPayload(
@@ -2920,7 +2895,7 @@ export function VideosWorkspace({
                             void copyTextToClipboard(textToCopy).then((copied) => {
                               if (copied) {
                                 setCopiedAction("canvas");
-                                setBanner({ tone: "ok", text: "已复制执行卡" });
+                                setBanner({ tone: "ok", text: "已复制参考清单" });
                               } else {
                                 setBanner({ tone: "warn", text: "无法写入剪贴板，请手动复制" });
                               }
@@ -2928,7 +2903,7 @@ export function VideosWorkspace({
                           }}
                         >
                           <ClipboardList className="h-3.5 w-3.5" aria-hidden />
-                          <span>{copiedAction === "canvas" ? "已复制" : "执行卡"}</span>
+                          <span>{copiedAction === "canvas" ? "已复制" : "参考清单"}</span>
                         </Button>
                         <Button
                           size="sm"
@@ -3013,11 +2988,43 @@ export function VideosWorkspace({
                     </div>
                   ) : null}
 
+                  {/* 成品视频预览移回主舞台：解放窄右栏，与候选视频就近对照 */}
+                  <div className="m4-picked-frame mb-3" data-testid="step5-stage-picked-frame">
+                    {pickedVideoUrl ? (
+                      <video
+                        src={pickedVideoUrl}
+                        controls
+                        preload="metadata"
+                        className="aspect-video h-full w-full object-cover"
+                      />
+                    ) : (
+                      <PromptWorkspaceEmptyCard
+                        compact
+                        icon={<Film className="h-5 w-5 text-[var(--wb-ink-3)]" aria-hidden />}
+                        title="暂无成品视频"
+                        description="生成并选用一条候选视频后，成品将固定展示在这里。"
+                        actions={
+                          <Button size="sm" variant="outline" onClick={() => navigate("library")}>
+                            打开素材库
+                          </Button>
+                        }
+                      />
+                    )}
+                  </div>
+
                   {/* 四态候选视频网格 */}
                   {activeShot.candidates.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-[var(--wb-hairline-strong)] bg-[var(--wb-stage)] p-5 text-center text-xs text-[var(--wb-ink-3)]">
-                      暂无候选视频
-                    </div>
+                    <PromptWorkspaceEmptyCard
+                      compact
+                      title="暂无候选视频"
+                      description="点击上方生成，或在素材库导入自备镜头视频。"
+                      actions={
+                        <Button size="sm" variant="outline" onClick={() => navigate("library")}>
+                          <Film className="h-3.5 w-3.5" aria-hidden />
+                          去素材库导入
+                        </Button>
+                      }
+                    />
                   ) : (
                     <div className="m4-cand-grid-v2">
                       {activeShot.candidates.map((cand) => {
@@ -3045,60 +3052,22 @@ export function VideosWorkspace({
                               )}
                             </div>
                             <div className="m4-cand-tile__bar">
-                              <span className="m4-cand-tile__name font-mono">{`v${cand.version}c${cand.candidate}`}</span>
+                              <span className="m4-cand-tile__name">{formatHumanCandidateTag(cand.version, cand.candidate)}</span>
                               <span className={`m4-mini-tag ${stateInfo.tone}`}>{stateInfo.label}</span>
                             </div>
-                            <div className="m4-cand-tile__ops">
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant={cand.selected ? "default" : "outline"}
-                                data-testid={`step5-select-candidate-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handleCandidateSelect(cand)}
-                              >
-                                <Check className="h-3.5 w-3.5" aria-hidden />
-                                <span>选用</span>
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant={cand.humanState === "accepted" ? "default" : "outline"}
-                                data-testid={`step5-review-accept-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handleReviewCandidate(cand, "accepted")}
-                              >
-                                <Check className="h-3.5 w-3.5" aria-hidden />
-                                <span>通过</span>
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant="outline"
-                                data-testid={`step5-review-recheck-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handleReviewCandidate(cand, "needs-recheck")}
-                              >
-                                <Eye className="h-3.5 w-3.5" aria-hidden />
-                                <span>重看</span>
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant="outline"
-                                data-testid={`step5-review-reject-${cand.version}-${cand.candidate}`}
-                                onClick={() => void handleReviewCandidate(cand, "rejected")}
-                              >
-                                <X className="h-3.5 w-3.5" aria-hidden />
-                                <span>淘汰</span>
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={isReadOnly || candBusy}
-                                variant="outline"
-                                onClick={() => void handlePromoteCandidate(cand, "save-to-library")}
-                              >
-                                <FolderPlus className="h-3.5 w-3.5" aria-hidden />
-                                <span>存素材</span>
-                              </Button>
-                            </div>
+                            <PromptCandidateActionsBar
+                              idPrefix="step5"
+                              version={cand.version}
+                              candidate={cand.candidate}
+                              selected={Boolean(cand.selected)}
+                              accepted={cand.humanState === "accepted"}
+                              disabled={isReadOnly || candBusy}
+                              onSelect={() => void handleCandidateSelect(cand)}
+                              onAccept={() => void handleReviewCandidate(cand, "accepted")}
+                              onRecheck={() => void handleReviewCandidate(cand, "needs-recheck")}
+                              onReject={() => void handleReviewCandidate(cand, "rejected")}
+                              onSaveLibrary={() => void handlePromoteCandidate(cand, "save-to-library")}
+                            />
                           </article>
                         );
                       })}
@@ -3157,7 +3126,9 @@ export function VideosWorkspace({
                   <div className="cc-kv-list">
                     <div className="cc-kv-row">
                       <span className="cc-kv-label">模型</span>
-                      <span className="text-xs text-[var(--wb-ink)]">{draft.modelKey || "默认"}</span>
+                      <span className="text-xs text-[var(--wb-ink)]" data-testid="step5-model-display-name">
+                        {friendlyModelName(draft.modelKey, "video", "默认")}
+                      </span>
                     </div>
                     <div className="cc-kv-row">
                       <span className="cc-kv-label">模式</span>
@@ -3184,24 +3155,8 @@ export function VideosWorkspace({
                     </div>
                   ) : null}
 
-                  <div className="m4-picked-frame">
-                    {pickedVideoUrl ? (
-                      <video
-                        src={pickedVideoUrl}
-                        controls
-                        preload="metadata"
-                        className="aspect-video h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex aspect-video w-full flex-col items-center justify-center gap-1 p-3 text-center text-xs text-[var(--wb-ink-3)]">
-                        <Film className="h-5 w-5" aria-hidden />
-                        <span>暂无成品</span>
-                      </div>
-                    )}
-                  </div>
-
                   <details className="m4-tech-details">
-                    <summary className="cursor-pointer text-xs text-[var(--wb-ink-2)]">文件信息</summary>
+                    <summary className="cursor-pointer text-xs text-[var(--wb-ink-2)]">排查信息</summary>
                     {(() => {
                       const activeShotDisplayRelPath = withStep5MasterAnchor(activeShot.relPath, activeShot.shotId);
                       const isMasterSheet = activeShotDisplayRelPath.split("#", 1)[0] === STEP5_MASTER_SHEET_REL_PATH;
@@ -3238,7 +3193,7 @@ export function VideosWorkspace({
                           {isMasterSheet ? (
                             <div>来源：请编辑 03_分镜与镜头/ 或在本工作台调整</div>
                           ) : null}
-                          <div>{`模型：${draft.modelKey || "默认"}（${formatVideoModeLabel(draft.modeType)}）`}</div>
+                          <div>{`模型：${friendlyModelName(draft.modelKey, "video", "默认")}（${formatVideoModeLabel(draft.modeType)}）`}</div>
                           {lastSnapshotRelPath ? <div>{`备份：${lastSnapshotRelPath}`}</div> : null}
                         </div>
                       );
@@ -3299,7 +3254,7 @@ export function VideosWorkspace({
                       />
                       <div className="flex max-h-56 flex-col gap-1 overflow-y-auto">
                         {filteredLibraryItems.length === 0 ? (
-                          <p className="px-1 py-2 text-[11px] text-[var(--wb-ink-3)]">暂无可用参考图</p>
+                          <p className="px-1 py-2 text-[12px] text-[var(--wb-ink-3)]">暂无可用参考图。先在素材库导入后即可在这里挑选，不影响当前草稿。</p>
                         ) : (
                           filteredLibraryItems.map((item) => (
                             <Button

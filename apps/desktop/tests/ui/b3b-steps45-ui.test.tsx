@@ -425,7 +425,8 @@ describe("B3-B Step 4 & Step 5 三栏工作台 UI 验收", () => {
     expect(await screen.findByTestId("prompt-nav-guard-dialog")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("prompt-nav-discard-btn"));
 
-    // 切回 keyframe-01 验证槽位重排 {{Image N}} 联动
+    // 切回 keyframe-01 验证槽位重排 {{Image N}} 联动（ReferenceSlotBar 默认紧凑折叠，先展开）
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     const moveRightBtns = screen.getAllByRole("button", { name: "后移第1张" });
     fireEvent.click(moveRightBtns[0]!);
     expect((screen.getByTestId("step4-lead-input") as HTMLTextAreaElement).value).toContain("{{Image 2}}（主角参考图）、{{Image 1}}（店门口场景图）");
@@ -446,7 +447,7 @@ describe("B3-B Step 4 & Step 5 三栏工作台 UI 验收", () => {
     fireEvent.click(screen.getByTestId("step4-save-library-1-1"));
     await waitFor(() => expect(screen.getByTestId("step4-banner")).toHaveTextContent("已存至素材库"));
     fireEvent.click(screen.getByTestId("step4-select-candidate-1-1"));
-    await waitFor(() => expect(screen.getByTestId("step4-banner")).toHaveTextContent("已选用 v1c1"));
+    await waitFor(() => expect(screen.getByTestId("step4-banner")).toHaveTextContent("已选用 第 1 版 · 候选 1"));
 
     // 验证重排结果与字数红灯提醒
     expect((screen.getByTestId("step4-lead-input") as HTMLTextAreaElement).value).toContain("{{Image 2}}");
@@ -698,6 +699,7 @@ describe("B3-B Step 4 & Step 5 三栏工作台 UI 验收", () => {
 
     // 非 frames2video 已移除内部规格泄露条，验证 {{Mixed N}} 槽位重排与声音矛盾词红色警示
     expect(screen.queryByTestId("step5-equal-anchors-notice")).toBeNull();
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
     expect((screen.getByTestId("step5-lead-input") as HTMLTextAreaElement).value).toContain("{{Mixed 2}}（主角参考图）、{{Mixed 1}}（店门口场景图）");
 

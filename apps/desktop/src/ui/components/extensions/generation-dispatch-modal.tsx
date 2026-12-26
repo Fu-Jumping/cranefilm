@@ -19,8 +19,12 @@ import {
 } from "lucide-react";
 
 import { FocusTrapDialog } from "../focus-trap-dialog.js";
+import { ModelSwitchBlockerDialog } from "../references/ModelSwitchBlockerDialog.js";
+import type { AttachedReferenceSlot } from "../references/ReferenceSlotBar.js";
 import { ExternalLinkConfirmDialog } from "../ui/external-link-confirm-dialog.js";
+import { ReadonlyBanner } from "../workspace/readonly-banner.js";
 import { ApiError } from "../../lib/api-client.js";
+import type { ModelSwitchCheckResult } from "../../lib/references-client.js";
 import {
   cancelDreaminaAuth,
   dispatchGenerationExtension,
@@ -224,7 +228,18 @@ export function GenerationDispatchModal({
   onClose,
   onStatusRefresh,
 }: GenerationDispatchModalProps) {
-  const references = useMemo(() => sanitizeReferences(request.references), [request.references]);
+  const initialReferences = useMemo(() => sanitizeReferences(request.references), [request.references]);
+  const [activeReferences, setActiveReferences] = useState<GenerationExtensionReferenceInput[]>(initialReferences);
+  const [pendingModelSwitch, setPendingModelSwitch] = useState<{
+    check: ModelSwitchCheckResult;
+    slots: AttachedReferenceSlot[];
+    nextModel: GenerationExtensionModelItem;
+  } | null>(null);
+  const references = activeReferences;
+  useEffect(() => {
+    setActiveReferences(initialReferences);
+    setPendingModelSwitch(null);
+  }, [initialReferences]);
   const resolvedCategory: GenerateCategory = request.category ?? (request.modality === "video" ? "video" : "keyframe");
   const resolvedTargetOutputDir =
     request.targetOutputDir?.trim()
@@ -804,9 +819,12 @@ export function GenerationDispatchModal({
 
         <div className="gen-ext-dialog__body">
           {isReadOnly && (
-            <p className="gen-ext-feedback" data-tone="warn" role="status" data-testid="gen-ext-readonly-banner">
-              只读模式：不可报价与生成
-            </p>
+            <ReadonlyBanner
+              canExport={false}
+              showSettingsAction={false}
+              message="只读模式：不可报价与生成。切换写入档位后再继续。"
+              testId="gen-ext-readonly-banner"
+            />
           )}
           <div className="gen-ext-target-strip" data-testid="gen-ext-target-strip">
             <span className="gen-ext-target-strip__name">{displayTarget}</span>
@@ -825,9 +843,9 @@ export function GenerationDispatchModal({
               <p className="gen-ext-quote-card__msg">{dispatchReceipt.message}</p>
               {dispatchReceipt.taskId && (
                 <details className="gen-ext-details" data-testid="gen-ext-dispatch-tech-details">
-                  <summary>技术详情</summary>
+                  <summary>排查信息</summary>
                   <div className="gen-ext-success-card__meta" data-testid="gen-ext-dispatch-task-id">
-                    任务编号：{dispatchReceipt.taskId}
+                    编号（供排查）：{dispatchReceipt.taskId}
                   </div>
                 </details>
               )}
@@ -869,8 +887,47 @@ export function GenerationDispatchModal({
                     value={modelKey}
                     onChange={(event) => {
                       const nextKey = event.target.value;
-                      setModelKey(nextKey);
                       const matched = models.find((item) => item.key === nextKey);
+                      const maxRefs = matched?.maxRefs;
+                      if (
+                        matched
+                        && typeof maxRefs === "number"
+                        && Number.isFinite(maxRefs)
+                        && maxRefs >= 0
+                        && references.length > maxRefs
+                      ) {
+                        const excessCount = references.length - maxRefs;
+                        const overflowIndexes = Array.from({ length: excessCount }, (_, i) => maxRefs + i);
+                        const slots: AttachedReferenceSlot[] = references.map((ref, idx) => ({
+                          id: ref.referenceId ?? `${ref.path}-${idx}`,
+                          ...(ref.referenceId ? { referenceId: ref.referenceId } : {}),
+                          ...(ref.cropId ? { cropId: ref.cropId } : {}),
+                          path: ref.path,
+                          sha256: ref.sha256 ?? "",
+                          title: ref.label || ref.path.split(/[\\/]/u).pop() || `参考图 ${idx + 1}`,
+                          intent: "character",
+                          strength: "balanced",
+                        }));
+                        setPendingModelSwitch({
+                          nextModel: matched,
+                          slots,
+                          check: {
+                            allowed: false,
+                            needsConfirmation: true,
+                            level: "blocked",
+                            fromModel: modelKey,
+                            toModel: matched.key,
+                            maxRefs,
+                            overflowIndexes,
+                            message: `「${matched.name}」最多支持 ${maxRefs} 张参考图，当前已有 ${references.length} 张。请先勾选要移除的 ${excessCount} 张，不会在后台默默丢图。`,
+                            warnings: [],
+                            blockers: [],
+                            droppedItems: [],
+                          },
+                        });
+                        return;
+                      }
+                      setModelKey(nextKey);
                       if (matched && Array.isArray(matched.modes) && matched.modes.length > 0) {
                         setModeType((prev) => resolveModeForModel(prev, matched.modes, status.providerId));
                       }
@@ -1033,7 +1090,7 @@ export function GenerationDispatchModal({
                           ? "输入提示词后报价"
                           : quote?.supported
                             ? isMockProvider
-                              ? "预计消耗：0 积分（本地模拟）"
+                              ? "预计消耗：0 积分（试跑不扣费）"
                               : `预计消耗：${quote.estimatedCredits} ${creditUnit}`
                             : "暂无报价"}
                   </span>
@@ -1067,7 +1124,7 @@ export function GenerationDispatchModal({
                 {quote?.supported && !isMockProvider && (
                   <p className="gen-ext-quote-card__msg" data-testid="gen-ext-quote-message">
                     {quote.minimumCreditCeiling !== undefined
-                      ? `${status.displayName} · 上限 ${quote.minimumCreditCeiling} ${creditUnit}`
+                      ? `${status.displayName} · 本次最多扣 ${quote.minimumCreditCeiling} ${creditUnit}，超出不自动扣`
                       : quote.message}
                   </p>
                 )}
@@ -1121,7 +1178,7 @@ export function GenerationDispatchModal({
                       )}
                       {authChallenge?.userCode && (
                         <span className="gen-ext-auth-code" data-testid="gen-ext-modal-auth-code">
-                          {authChallenge.userCode}
+                          {`授权配对码：${authChallenge.userCode}`}
                         </span>
                       )}
                       {(authChallenge?.verificationUriComplete || authChallenge?.verificationUri) && (
@@ -1221,6 +1278,27 @@ export function GenerationDispatchModal({
         dialogTestId="gen-ext-external-link-dialog"
         testIdPrefix="gen-ext-external"
       />
+      {pendingModelSwitch !== null && (
+        <ModelSwitchBlockerDialog
+          check={pendingModelSwitch.check}
+          slots={pendingModelSwitch.slots}
+          onCancel={() => setPendingModelSwitch(null)}
+          onConfirmTrim={(keptIndexes, nextModelKey) => {
+            const keptSet = new Set(keptIndexes);
+            setActiveReferences((prev) => prev.filter((_, idx) => keptSet.has(idx)));
+            setModelKey(nextModelKey);
+            const matched = pendingModelSwitch.nextModel;
+            if (Array.isArray(matched.modes) && matched.modes.length > 0) {
+              setModeType((prev) => resolveModeForModel(prev, matched.modes, status.providerId));
+            }
+            quoteSeqRef.current += 1;
+            hasQuotedOnceRef.current = false;
+            setQuote(null);
+            setQuotedPayloadKey(null);
+            setPendingModelSwitch(null);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -35,6 +35,7 @@ import {
   useExternalWorkspaceSync,
 } from "../../components/workspace/external-files-changed-banner.js";
 import { ExternalHandoffButton } from "../../components/workspace/external-handoff-button.js";
+import { ReadonlyBanner } from "../../components/workspace/readonly-banner.js";
 import { ApiError, desktopClient } from "../../lib/api-client.js";
 import { getDesktopBridge } from "../../lib/desktop.js";
 import { clearHotExitStash, readHotExitStash, registerUnsavedSource, saveHotExitStash } from "../../lib/hot-exit-stash.js";
@@ -1405,7 +1406,9 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
             {isScriptReview && currentScene !== null ? `第 ${currentScene.number.padStart(2, "0")} 场` : selected?.title ?? "策划"}
           </span>
           {isScriptReview && parsed !== null && (
-            <span className="ws-subtle m3-sans-num" data-testid="script-stats">{parsed.scenes.length} 场 · {castCount} 人</span>
+            <span className="ws-subtle m3-sans-num" data-testid="script-stats">
+              {castCount > 0 ? `${parsed.scenes.length} 场 · ${castCount} 名对白角色` : `${parsed.scenes.length} 场 · 暂无对白角色`}
+            </span>
           )}
         </div>
         <div className="ws-toolbar-right">
@@ -1458,9 +1461,7 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
       </div>
 
       {isReadOnly && (
-        <p className="script-banner" role="status" data-testid="script-readonly-banner">
-          只读模式：仅可查看，不可修改
-        </p>
+        <ReadonlyBanner canExport={false} testId="script-readonly-banner" />
       )}
       <ExternalFilesChangedBanner
         notice={externalSync.notice}
@@ -1478,27 +1479,33 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-label-xs font-medium">参考图</span>
               <label className="flex items-center gap-1 text-label-xs text-ink-muted">
-                来源
+                关联资料
                 <input
                   list="script-src-options"
                   value={selectedSrcId}
+                  placeholder="可选，如第 1 份资料"
                   onChange={(event) => setSelectedSrcId(event.target.value)}
                   data-testid="script-src-input"
-                  className="field-input w-24"
+                  className="field-input w-28"
                 />
                 <datalist id="script-src-options">
-                  {availableSrcIds.map((src) => <option key={src} value={src} />)}
+                  {availableSrcIds.map((src, idx) => <option key={src} value={src}>{`资料 ${idx + 1}`}</option>)}
                 </datalist>
               </label>
             </div>
             <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" data-testid="script-import-reference" disabled={isReadOnly || importingRef} onClick={() => void handleImportReferences()}>
-                <ImagePlus aria-hidden size={13} />{importingRef ? "导入中…" : "导入"}
+                <ImagePlus aria-hidden size={13} />{importingRef ? "导入中…" : "导入参考图"}
               </Button>
             </div>
           </div>
           {references.length === 0 ? (
-            <p className="text-ink-muted text-label-xs">暂无参考图，选择来源后导入</p>
+            <div className="rounded-md border border-dashed border-[var(--wb-hairline)] bg-[var(--wb-stage)] p-2.5 text-label-xs text-ink-muted">
+              <p>暂无参考图。导入灵感图后可随剧本查阅，不会改动正文。</p>
+              <Button variant="outline" size="sm" className="mt-2" disabled={isReadOnly || importingRef} onClick={() => void handleImportReferences()}>
+                <ImagePlus aria-hidden size={13} />导入参考图
+              </Button>
+            </div>
           ) : (
             <div className="flex flex-wrap gap-2">
               {references.map((item) => {
@@ -1510,9 +1517,14 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                     {imgUrl ? <img src={imgUrl} alt={refDisplayTitle} className="size-8 rounded object-cover" /> : null}
                     <div className="min-w-0">
                       <p className="truncate text-label-xs font-medium max-w-[10rem]">{refDisplayTitle}</p>
-                      <div className="flex items-center gap-1.5">
-                        {srcMatch !== null && <span className="rounded bg-primary/15 px-1 text-[11px] text-primary" data-testid="script-ref-src-badge">{srcMatch}</span>}
-                        {item.intent ? <span className="text-[11px] text-ink-muted">{REF_INTENT_LABELS[item.intent] ?? item.intent}</span> : null}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {item.intent ? <span className="text-[12px] text-ink-muted">{REF_INTENT_LABELS[item.intent] ?? item.intent}</span> : null}
+                        {srcMatch !== null && (
+                          <details className="text-[12px] text-ink-muted">
+                            <summary className="cursor-pointer">排查信息</summary>
+                            <span className="rounded bg-primary/15 px-1 text-[12px] text-primary" data-testid="script-ref-src-badge">{srcMatch}</span>
+                          </details>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1594,7 +1606,14 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                 <div className="planning-tree-body">
                   {researchDocs.map((document) => <FileRow key={document.id} document={document} selectedId={selected?.id ?? null} onSelect={changeFile} />)}
                   {missingResearch.map((name) => <p key={name} className="script-gap" data-testid="script-research-gap"><span data-i18n-skip="true">{name}</span>（缺失）</p>)}
-                  {researchDocs.length === 0 && missingResearch.length === 0 && <p className="planning-empty">暂无</p>}
+                  {researchDocs.length === 0 && missingResearch.length === 0 && (
+                    <div className="planning-empty">
+                      <p>暂无前期研究资料，不影响直接写剧本。</p>
+                      <Button size="sm" variant="outline" className="mt-1.5" disabled={isReadOnly} onClick={() => openCreateDialog("research")}>
+                        <Plus aria-hidden size={12} />新建研究报告
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1606,7 +1625,14 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
                 </button>
               </div>
               <div className="planning-tree-body">
-                {otherFolders.length === 0 && <p className="planning-empty">暂无</p>}
+                {otherFolders.length === 0 && (
+                  <div className="planning-empty">
+                    <p>暂无补充材料，需要记录灵感或大纲时可新建。</p>
+                    <Button size="sm" variant="outline" className="mt-1.5" disabled={isReadOnly} onClick={() => openCreateDialog("other")}>
+                      <Plus aria-hidden size={12} />新建补充材料
+                    </Button>
+                  </div>
+                )}
                 {otherFolders.map((folder) => <FolderNode key={folder.path} node={folder} selectedId={selected?.id ?? null} onSelect={changeFile} depth={0} />)}
               </div>
             </div>
@@ -1636,7 +1662,8 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
             onScroll={syncActive} onWheel={userMoved} onPointerDown={userMoved} onKeyDown={userMoved}>
               {selected === null ? (
                 <div className="planning-empty script-empty">
-                  <p>暂无文档</p>
+                  <p>暂无文档。新建剧本或故事内核即可开始第 1 步创作。</p>
+                  <p className="text-label-xs text-ink-muted mt-1">现有项目文件与历史记录不会受到影响。</p>
                   <div className="flex flex-wrap gap-2 mt-2">
                     <Button size="sm" disabled={isReadOnly} onClick={() => openCreateDialog("script")} data-testid="planning-empty-create-script">
                       <FilePlus2 aria-hidden size={13} />新建剧本
@@ -1804,7 +1831,12 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
           </div>
           <nav className="panel-body script-directory planning-directory" id="script-directory" aria-label="阅读目录" data-testid="script-directory">
             {entries.length === 0 ? (
-              <p className="planning-empty">暂无目录</p>
+              <div className="planning-empty">
+                <p>暂无目录。当前文档尚未分场或分节，不会影响原文保存。</p>
+                <Button size="sm" variant="outline" className="mt-2" disabled={isReadOnly} onClick={() => openCreateDialog("scene")}>
+                  <Plus aria-hidden size={12} />新增场次
+                </Button>
+              </div>
             ) : (
               <div className="planning-dir-list">
                 {entries.map((entry) => {
@@ -1860,9 +1892,18 @@ export function ScriptWorkspace({ projectRoot, initialDocumentId, documents: inj
             )}
             {panel.kind === "sources" && (
               <>
-                {sourceLinks.links.length === 0 && <p className="script-panel__gap">暂无关联资料</p>}
+                {sourceLinks.links.length === 0 && (
+                  <div className="script-panel__gap">
+                    <p>暂无关联资料。可先导入参考图或去分镜步骤对照查看，不会影响当前剧本。</p>
+                    <Button size="sm" variant="outline" className="mt-2" disabled={isReadOnly || importingRef} onClick={() => void handleImportReferences()}>
+                      <ImagePlus aria-hidden size={12} />导入参考图
+                    </Button>
+                  </div>
+                )}
                 {sourceLinks.ambiguous && <p className="script-panel__gap" data-testid="script-source-ambiguous">发现不一致的剧本路径引用，未自动关联</p>}
-                {currentScene !== null && !sourceLinks.specific && <p className="script-panel__gap" data-testid="script-source-gap">暂无关联的研究段落或分镜</p>}
+                {currentScene !== null && !sourceLinks.specific && (
+                  <p className="script-panel__gap" data-testid="script-source-gap">当前场次暂无关联的研究段落或分镜，正文内容依然完整。</p>
+                )}
                 {sourceLinks.links.map((link) => (
                   <button key={`${link.id}-${link.label}`} type="button" className="script-panel__link" data-testid="script-source-link" onClick={() => {
                     const doc = documents.find((document) => document.id === link.id || document.relPath === link.id)

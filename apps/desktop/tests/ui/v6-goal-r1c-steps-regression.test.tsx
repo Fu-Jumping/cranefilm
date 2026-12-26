@@ -1089,6 +1089,7 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
     // 1) Step 4: 右移第 1 张参考槽 -> visualBody 中 {{Image 1}} / {{Image 2}} 同步互换；重复晋升同一参考图去重不叠加
     const v4 = render(<ImagesWorkspace projectRoot={SUMMARY_FIXTURE.projectRoot} />);
     await screen.findByTestId("step4-visual-body-input");
+    fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
     fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
     expect(screen.getByTestId("step4-visual-body-input")).toHaveValue("主体 {{Image 2}} 推开 {{Image 1}} 木门。");
     await waitFor(() => expect(step4Previews.length).toBeGreaterThan(0));
@@ -1125,7 +1126,8 @@ describe("V6 Goal R1-C Part B 回归（U2-01..U2-23）", () => {
       expect(screen.getByTestId("step5-right-pane")).toHaveClass("is-drawer-open");
       expect(screen.getByTestId("step5-library-picker")).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
+      fireEvent.click(screen.getByTestId("reference-slot-expand-1"));
+    fireEvent.click(screen.getByRole("button", { name: "后移第1张" }));
       expect(screen.getByTestId("step5-overview-input")).toHaveValue("基于 {{Mixed 2}} 与 {{Mixed 1}} 推门进入。");
       expect(screen.getByLabelText("第 1 段动作链")).toHaveValue("{{Mixed 2}} 缓步走向 {{Mixed 1}}。");
       await waitFor(() => expect(step5Previews.length).toBeGreaterThan(0));

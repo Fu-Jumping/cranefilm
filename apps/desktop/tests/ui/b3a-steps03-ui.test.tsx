@@ -854,7 +854,7 @@ describe("B3-A UI 全链路：Step 0–3 工作台对齐与 @/ref: 贯通", () =
     // 文档视图把时长改成 35 秒触发 docOver：切回审阅视图的离开弹窗也不允许「保存并切换」
     const docEditor = screen.getByRole("textbox", { name: "正式 Markdown 原文" });
     fireEvent.change(docEditor, { target: { value: "# 分镜-01\n\n- 分镜时长：35 秒\n" } });
-    await user.click(screen.getByRole("tab", { name: /审阅视图/ }));
+    await user.click(screen.getByRole("tab", { name: /^编辑$/u }));
     const docOverLeave = await screen.findByTestId("storyboard-leave-dialog");
     expect(within(docOverLeave).queryByTestId("storyboard-leave-save")).not.toBeInTheDocument();
     await user.click(within(docOverLeave).getByTestId("storyboard-leave-discard"));
