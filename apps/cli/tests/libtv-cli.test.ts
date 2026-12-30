@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { build } from "tsup";
 import { afterEach, describe, expect, test } from "vitest";
 import { CliUserError } from "../src/lib/cli-errors.js";
+import { assembleContentTree } from "../src/lib/content-assemble.js";
 import { LibTvApiClient } from "../src/lib/libtv/api.js";
 import { writeLibTvCredentials } from "../src/lib/libtv/credentials.js";
 import { HttpLibTvBackend, requireLocalLibtvBinary, resolveLocalLibtvBinaryPath } from "../src/lib/libtv/http-backend.js";
@@ -712,6 +713,95 @@ describe("libtv CLI", () => {
     });
     expect(openPipeRes.code).not.toBe(0);
     expect(openPipeRes.stderr).toContain("未找到节点");
+  });
+
+  test("libtv --mock apply exits non-zero and prints consistent failure counts when anchor nodes are missing", async () => {
+    const cliRoot = path.resolve(__dirname, "..");
+    const entry = await buildCliToTemp(cliRoot);
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "avw-libtv-missing-anchor-"));
+    tempRoots.push(projectRoot);
+    await fs.outputFile(
+      path.join(projectRoot, "project.config.yaml"),
+      [
+        "pack: official-ai-video",
+        "ide: codex",
+        "platforms:",
+        "  image:",
+        "    default: gpt-image-2",
+        "  video:",
+        "    default: seedance",
+        "workflow:",
+        "  enhanced_flow:",
+        "    enabled: true",
+        "  keyframe_mode: all",
+        "content:",
+        "  format_version: 1",
+        "libtv:",
+        "  image_model: mj-v8.2",
+        "  video_model: star-video2"
+      ].join("\n"),
+      "utf8"
+    );
+    await writeBinding(projectRoot, { projectUuid: "mock-project" });
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定/角色/探险者/00_探险者.md"),
+      "# 探险者\n\n- 主角色：是\n- 参考图标记：@探险者三视图\n",
+      "utf8"
+    );
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+      "# 镜头-001：测试\n\n- 观看顺序：1\n- 目标时长：5 秒\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"),
+      [
+        "# 分镜-01：测试",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别**：中景",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "- 对应分镜：1",
+        "- 关键时刻：参考 @探险者三视图 站立雾中。",
+        "",
+        "```text",
+        "参考 @探险者三视图，背影探险者站在雾中。",
+        "```",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：参考 @探险者三视图，缓慢前推，无配乐、无字幕。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true });
+
+    const res = await runCliWithClosedStdin(entry, [
+      "libtv",
+      "--mock",
+      "apply",
+      "--project",
+      projectRoot,
+      "--target",
+      "shot-001",
+      "--only",
+      "keyframes",
+      "--allow-generation"
+    ]);
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain("失败 1");
+    expect(res.stdout).toContain("跳过 0");
+    expect(res.stdout).toContain("[missing-anchor-nodes]");
+    expect(res.stdout).toContain("成功 0");
   });
 
 });

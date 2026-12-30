@@ -845,7 +845,8 @@ describe("Prompt Linter & Doctor Freshness", () => {
     expect(report.ok).toBe(false);
     const staleTargets = new Set(report.staleItems.map((item) => item.downstreamPath));
     expect(staleTargets.has("01_概念策划/故事内核.md")).toBe(true);
-    expect(staleTargets.has("00_前期研究/04_创作简报.md")).toBe(true);
+    // AVW-COMP-27: Step 0 04_创作简报.md is upstream of Step 1 剧本.md, so script changes must not mark it stale.
+    expect(staleTargets.has("00_前期研究/04_创作简报.md")).toBe(false);
     expect(staleTargets.has("对外合作/报价单.md")).toBe(true);
     expect(staleTargets.has("_views/obsidian/投影清单.json")).toBe(true);
     expect(staleTargets.has("03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md")).toBe(true);

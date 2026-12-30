@@ -41,15 +41,15 @@ description: 用于把 Step 3 分镜与 Step 4 关键帧/参考素材转成 Seed
 - 可复制提示词与镜头汇总 `完整视频提示词预览` 逐字一致（叠加 `.cranefilm/shot-overrides.json` 临时覆盖除外）：同一份文本，只换位置，不改写。
 - Step 3 的 1-6 个“分镜 N”逐项对应可复制提示词的“镜头N：”，默认 1-2 个，硬上限 6 个。
 - 单分镜文件只维护属于本段的那一段视频提示词；整镜完整文本由镜头汇总按固定顺序拼装：`视频提示词前段` → `整镜介绍` → `镜头段拼装`（各分镜片段按序）→ `视频提示词后段`，只读结果渲染在 `完整视频提示词预览` 自动区块。
-- 默认平台为 `seedance` 或 `dreamina`，执行模型默认为 `Seedance 2.0`（或 `project.config.yaml` 中 `platforms.video.model` 配置的 `Seedance 2.5`），参考模式为 `全能参考模式`（`dreamina` 支持全能参考 `m2v` 与首尾帧 `first_last_frame`，具体模型与时长以 `dreamina-canvas model ls --type video` 实时结果为准），画幅默认 `16:9`（可由 `aspect_ratio` 配置如 `21:9`）。
+- 默认平台为 `seedance` 或 `dreamina`，执行模型默认为 `Seedance 2.0`（或 `project.config.yaml` 中 `platforms.video.model` 配置的 `Seedance 2.5`；LibTV 支持回退读取 `platforms.video.model` 并可通过 `libtv.video_settings.modeType` 或单镜覆写指定 `frames2video` / `singleImage2video` / `mixed2video`），参考模式为 `全能参考模式`（`dreamina` 支持全能参考 `m2v` 与首尾帧 `first_last_frame`，具体模型与时长以 `dreamina-canvas model ls --type video` 实时结果为准），画幅默认 `16:9`（可由 `aspect_ratio` 配置如 `21:9`）。
 - 语义引用 `@角色三视图`、`@场景图`、`@道具图`、`@风格图`、`@衔接帧` 和关键帧相对路径是事实源；在 `03_分镜与镜头/` 源文件中遇到 V6 双向实体引用 `[@显示名](ref:实体编号)` 时**严禁剥离 `(ref:...)` 稳定编号**（`content assemble` 会在生成 Step 5 总单可复制提示词时自动剥离 `(ref:...)` 包装，输出干净的 `@显示名`）；素材上传顺序由执行设置与画布执行卡记录，固定 `{{Mixed n}}` 与即梦画布占位 `{{node:<id>}}` / `{{res:<id>}}` 不写回事实源（`可复制提示词` 内禁止残留未映射占位）。
 - 非桌面通过 `dreamina-canvas` 执行生视频时（公开参数见当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`，母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）：先用纯本地零额度命令 `cranefilm dreamina status|lookup-upload`（或只读 MCP `get_dreamina_status`）查共享 `.cranefilm/dreamina-bindings.json`，按 `画布执行卡` 上传顺序将已选参考图与关键帧挂为画布节点（新上传后用 `dreamina record-upload` 登记）后，以 `--ref node:<id>` 与执行期 `{{node:<id>}}` 关联（保留上游连线）；必须先经只读报价（`node quote` 或 `--run` 退出码 `10`）获用户明确同意后再运行；终态下载后经 `cranefilm media ingest --project <项目路径> --target 镜头-NNN --file <文件>`（可附 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 来源留痕；批量导入用 `media import-batch --skip-duplicates`）收编进对称三级目录 `05_视频生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`（绝不堆在 `outputs/`；轻量登记进度可用 `media mark-generated`），再刷新总单「媒体预览」并交用户选片回写。
 - 可复制提示词按四段组织：素材与主体绑定、总体生成任务、1-6 个编号镜头段、全局视听风格收束。
 - 每个镜头段按“景别与视角、运镜、主体动作与可见情绪、环境变化、同步声音或台词”编排。
-- 必须继承同镜头全部已选 Step 4 关键帧和有效绑定的语义参考资产（当 `workflow.keyframe_mode` 为 `on_demand` / `skip` 且无独立关键帧时，输入方式写 `多图参考直驱 + 文字提示词（无独立关键帧）`）。
+- 必须继承同镜头全部已选 Step 4 关键帧和有效绑定的语义参考资产（`platforms.image.default: none` / `workflow.keyframe_mode: skip` 下已审通过的本地关键帧可直接进入图生视频；无独立关键帧时，输入方式写 `多图参考直驱 + 文字提示词（无独立关键帧）`）。
 - 识别参考不等于构图约束：@xx三视图 / @xx场景图 / @xx道具图 默认用于认人物、服装、空间与器物；需要复刻构图或机位时，必须显式写清构图要求。
 - 改视频事实先改 `03_分镜与镜头/` 的分镜片段或镜头汇总人工区块（`视频提示词前段` / `整镜介绍` / `视频提示词后段` / `自定义负面约束`），再运行 `content assemble` 刷新总单。
-- 所有正式可复制提示词必须显式写出“无配乐、无字幕”；环境声、动作声、台词和场景内真实文字仍允许。
+- 所有正式可复制提示词默认显式写出“无配乐、无字幕”（当 `project.config.yaml` 显式设置 `video_no_music: false` 或 `video_no_subtitle: false` 时按配置放松）；环境声、动作声、台词和场景内真实文字仍允许。无人物、无台词的非叙事静图微动镜头聚焦景别、运镜、细微动态与环境声即可，无需强编人物情绪或对白。
 - **提示词语言口径与七条防坑规范**：
   1. **零上下文与禁“此地无银三百两”**：不写历史人物原名（固定可识别视觉形象除外），地名/建筑名/器物专名换视觉描述；直白不文学化、不写“不在本提示词中重复描述/承接1/参考图中”等元语言、不写画幅/时长等平台参数；正向提示词严禁出现“不再有/无停靠汽车/没有任何/没有背包带”等反向否定句，排雷词统一写入 `00_镜头-NNN.md` 的 `自定义负面约束` 并透传至 `## 负面约束`。
   2. **一图一标记**：多装束 `@角色名_装束三视图`、多机位 `@场景名_机位场景图`、多态道具 `@道具名_状态道具图`、衔接帧 `@名称衔接帧` 一一对应真实文件相对路径或预留槽位；只从绑定区与提示词代码块抓资产，不从「不绑定/禁用/排除」说明抓取。

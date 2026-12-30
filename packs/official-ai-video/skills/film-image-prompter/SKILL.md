@@ -34,7 +34,8 @@ description: 用于生成面向项目默认图片平台的中文图片提示词�
 
 ## 核心规则
 
-- 默认图片平台由项目初始化时选择并记录（`platforms.image.default`，支持 `midjourney` / `gpt-image-2` / `dreamina` / `nanobanana` / `gpt-image` / `libtv` / `openai` / `none`），不在此处写死模型名；关键帧策略由 `workflow.keyframe_mode`（`all` / `on_demand` / `skip`）控制。
+- 默认图片平台由项目初始化时选择并记录（`platforms.image.default`，支持 `midjourney` / `gpt-image-2` / `dreamina` / `nanobanana` / `gpt-image` / `libtv` / `openai` / `none`），不在此处写死模型名；关键帧策略由 `workflow.keyframe_mode`（`all` / `on_demand` / `skip`）控制。`skip` 模式或 `platforms.image.default: none`（例如已有本地关键帧通过 `cranefilm shot batch-from-images` 或 `media import-batch --category keyframe` 导入并审核选用）时跳过 Step 4 生图校验，直接供 Step 5 消费。
+- 风格参考图自动继承：配置 `style_mode: reference` 时，整理工具会自动把已声明的 `@...风格图` 并入参考资产，并把风格实体瑕疵与 `image_avoid_words` 透传到 `#### 负面约束`。
 - 每个正式发片区块固定包含：`快速导读`、`中文完整版本`、`可复制提示词`（及末尾 `避免：`）。
 - Step 4 统一输出顶层只读总单 `04_关键帧生成/00_图片发片提示词总单.md`（不生成逐镜 `.md` 文件）；桌面端手工锁定的关键帧提示词保存在 `.cranefilm/shot-overrides.json`，外部 AI 严禁篡改该文件，修改 `03_分镜与镜头/` 后 `content assemble` 仍保留锁定稿，须关注 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
 - 画面事实源在 `03_分镜与镜头/`：改画面先改关键帧区块，再运行 `content assemble` 刷新总单，不要直接手改总单。
@@ -49,9 +50,9 @@ description: 用于生成面向项目默认图片平台的中文图片提示词�
 - Step 3 声明的必带参考资产必须出现在 `中文完整版本` 与参考素材栏；中文生图平台同时须出现在 `可复制提示词` 中，Midjourney 项目的英文 `可复制提示词` 保持纯英文可直接复制投喂，不再要求内嵌中文 `@` 标签（执行时按图生图或 `--oref` 映射）。
 - 识别参考不等于构图约束：@xx三视图 / @xx场景图 / @xx道具图 默认用于认人物、服装、空间与器物；需要复刻构图或机位时，必须显式写清构图要求。
 - 默认图片平台为 midjourney 时，正式发片区块额外包含 `## 平台执行参数`（平台、`--v 8.2`、`--ar` 按项目 `aspect_ratio`、`--style raw`、风格方向、可选 `stylize` 仅在配置 `platforms.image.stylize` 时输出、参考资产上传方式、负面约束执行方式）。
-- midjourney 项目在 `keyframe_mode: on_demand` 下标注“画布对话自生 / 按需占位”的帧免除 MJ 英文与 180 字硬校验；正式填写时中文完整版本须 ≥180 字（去避免段）并携带必带 `@` 引用标签，风格方向不写死（默认实拍电影感，可按画面风格切换插画、水墨、像素、动漫等），可复制提示词写成纯英文（不要求内嵌中文 `@` 标签），7 要素 + 参数行，正文 ≤1024 字符；避免段只写单词级否定。
+- midjourney 项目在 `keyframe_mode: on_demand` 下标注“画布对话自生 / 按需占位”的帧免除 MJ 英文与 180 字硬校验；正式填写时中文完整版本须 ≥180 字（去避免段）并携带必带 `@` 引用标签，风格方向不写死（默认实拍电影感，可按画面风格切换插画、水墨、像素、动漫等），可复制提示词写成纯英文（不要求内嵌中文 `@` 标签），7 要素 + 参数行（整理时自动将末尾英文 `避免:` 转为 `--no`，并补齐缺失的 `--v 8.2 --ar <aspect_ratio> --style raw`），正文 ≤1024 字符；避免段只写单词级否定。
 - 平台事实以当前 IDE 运行镜像的 `indexes/platform-midjourney-v82.md`（母包源路径 `packs/official-ai-video/workflow/indexes/platform-midjourney-v82.md`）为准。
-- 默认图片平台为 gpt-image-2 时，正式发片区块同样包含 `## 平台执行参数`，须含 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`（平台经 LibTV 执行）；可复制提示词保持中文自然语言，不使用 Midjourney 参数；`nanobanana` / `gpt-image` / `libtv` / `none` 按配置参数块输出。启用精修分支时可选追加 `## 精修配置` 与 `## 精修负面约束`。
+- 默认图片平台为 gpt-image-2 时，正式发片区块同样包含 `## 平台执行参数`，须含 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`（平台经 LibTV 执行；出图质量默认 `medium`、清晰度默认 `2K`）；可复制提示词保持中文自然语言，不使用 Midjourney 参数；`openai` 渲染 OpenAI 原生生图平台块（不回退为 LibTV `gpt-image-2`），`nanobanana` / `gpt-image` / `libtv` / `none` 按配置参数块输出。启用精修分支时可选追加 `## 精修配置` 与 `## 精修负面约束`。
 - 默认图片平台为 `dreamina` 时，正式区块包含 `## 平台执行参数` 并显式标明 `dreamina`（不要求 LibTV 专属字段），`可复制提示词` 写中文自然语言、不使用 Midjourney 参数；非桌面通过 `dreamina-canvas`（支持 `t2i` / `i2i`，如 Seedream 5.5 / Seedream 5.0 Lite 等，具体以 `model ls --type image` 实时结果为准）执行时，先用纯本地零额度命令 `cranefilm dreamina status|lookup-upload`（或只读 MCP `get_dreamina_status`）查共享 `.cranefilm/dreamina-bindings.json`，将 Step 2 参考图上传挂节点后用 `dreamina record-upload` 登记并用 `--ref node:<id>` / 执行期 `{{node:<id>}}` 关联（节点 ID 不写回事实源），严格走只读报价（`node quote` 或退出码 `10`）获用户明确同意后再生成，终态下载后用 `cranefilm media ingest --project <项目路径> --target 镜头-NNN/关键帧-NN --file <文件>`（可附 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 留痕；批量导入用 `media import-batch --skip-duplicates`）收编进对称三级目录 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`，并交用户审核选片。
 - 即梦画布公开事实与映射见当前 IDE 运行镜像的 `indexes/platform-dreamina-canvas.md`（母包源路径 `packs/official-ai-video/workflow/indexes/platform-dreamina-canvas.md`）。
 - 收尾交付：正式关键帧提示词修改完成后运行 `content assemble` 与 `verify`（推审前可调用只读 MCP `lint_project_prompts` / `list_media_status` / `get_dreamina_status` 自查），外部智能体通过 `cranefilm review push --project <path> --title "<标题>" --summary "<摘要>"`（已处理返修工单时附 `--resolves <ANN-xxx>`；或 MCP `review_push`）推送集中审核；处理导演返修意见时，优先通过 `cranefilm review annotations --project <path>`、MCP `list_open_annotations`（或资源 `review/annotations`）及 `文档/智能体工作区/待返修批注.md` 读取工单，完成修订后携带 `--resolves` 重推。

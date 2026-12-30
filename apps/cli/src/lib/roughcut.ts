@@ -13,6 +13,7 @@ import {
   replaceContentBlockBody,
   resolveContentMode,
   sceneDirectoryName,
+  shotCreativeDuration,
   shotGroupDirectoryName,
   shotIdFromDirectory,
   shotSortKey
@@ -80,6 +81,8 @@ export interface RoughCutRow {
   expectedVideoFile?: string;
   /** 探测到的视频时长（秒）；未知为 undefined。 */
   durationSeconds: number | undefined;
+  /** 内容树中声明的计划时长（秒）；缺素材时用于展示与可选黑场占位。 */
+  plannedDurationSeconds?: number;
   /** 成片起止（秒；按当前成片顺序累计，缺素材段不计长）。 */
   startSeconds: number | undefined;
   endSeconds: number | undefined;
@@ -177,6 +180,10 @@ export async function buildRoughCutRows(projectRoot: string): Promise<{ rows: Ro
         }
       }
     }
+    const creative = shotCreativeDuration(
+      shot.document,
+      shot.storyboards.map((sb) => sb.document)
+    );
     rows.push({
       cutOrder: 0,
       watchOrder: shot.document.watchOrder ?? shot.document.shotNumber,
@@ -188,6 +195,7 @@ export async function buildRoughCutRows(projectRoot: string): Promise<{ rows: Ro
       ...(missingReason !== undefined ? { missingReason } : {}),
       ...(expectedVideoFile !== undefined ? { expectedVideoFile } : {}),
       durationSeconds,
+      ...(creative.seconds !== null ? { plannedDurationSeconds: creative.seconds } : {}),
       startSeconds: undefined,
       endSeconds: undefined
     });
@@ -255,7 +263,14 @@ function renderRow(row: RoughCutRow): string {
         ? "⚠️ 未审试用（不改审核状态）"
         : missingStatus;
   const version = row.videoFile ?? "—";
-  const duration = row.durationSeconds !== undefined ? row.durationSeconds.toFixed(1) + " 秒" : row.videoFile !== null ? "未知" : "—";
+  const duration =
+    row.durationSeconds !== undefined
+      ? row.durationSeconds.toFixed(1) + " 秒"
+      : row.videoFile !== null
+        ? "未知"
+        : row.plannedDurationSeconds !== undefined
+          ? "计划 " + String(row.plannedDurationSeconds) + " 秒"
+          : "—";
   const timeline = row.startSeconds !== undefined && row.endSeconds !== undefined ? formatClock(row.startSeconds) + " – " + formatClock(row.endSeconds) : "—";
   return (
     "| " +
@@ -577,7 +592,18 @@ export function renderRoughCutSummary(result: RoughCutPlanResult): string {  con
       lines.push("  ! [" + issue.code + "] " + issue.message);
     }
   } else {
-    lines.push("  校验通过：镜头齐全、顺序连续、选用版本与素材记录一致。");
+    const missingCount = result.rows.filter((row) => row.availability === "missing").length;
+    if (missingCount > 0) {
+      lines.push(
+        "  顺序表已刷新：共 " +
+          String(result.rows.length) +
+          " 镜，其中 " +
+          String(missingCount) +
+          " 镜缺素材待补（运行 --check 可核对缺口）。"
+      );
+    } else {
+      lines.push("  校验通过：镜头齐全、顺序连续、选用版本与素材记录一致。");
+    }
   }
   return lines.join("\n");
 }

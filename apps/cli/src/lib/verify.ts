@@ -62,6 +62,7 @@ import {
 import { applyAcceptedDeviations, readDeviations } from "./deviations.js";
 import { assertNoSymlinkInsideRoot } from "./fs-utils.js";
 import { listMediaRecords, verifyMediaRecords } from "./media-records.js";
+import { updateCodeFenceState, type CodeFenceState } from "./markdown-fence.js";
 import { stripInlineCodeSpans } from "./obsidian/markdown.js";
 import {
   isSupplementalEntityDocumentPath,
@@ -69,12 +70,18 @@ import {
   parseSettingDocument,
   verifySettingIds
 } from "./setting-models.js";
-import { contentFormatVersion, isSupportedContentFormatVersion, readProjectConfig } from "./project-config.js";
+import {
+  contentFormatVersion,
+  isSupportedContentFormatVersion,
+  readProjectConfig,
+  type ExtendedProjectConfig
+} from "./project-config.js";
 import { projectRootIssues } from "./project-root.js";
 import { lintProjectPrompts } from "./prompt-linter.js";
 import {
   declaredReferenceAssetTokens,
   extractBoundReferenceAssets,
+  extractBoundReferenceAssetsWithEntityRefs,
   extractDeclaredTokenFileLinks,
   extractEntityRefs,
   extractReferenceAssets,
@@ -83,7 +90,8 @@ import {
   hasReferenceAssetRequirementSection,
   missingReferenceAssets,
   parseMarkdownLinkDestination,
-  safeDecodeUriPath
+  safeDecodeUriPath,
+  type ReferenceAssetToken
 } from "./reference-assets.js";
 import { REVISION_ANNOTATION_REL_PATH } from "./review-queue.js";
 import { buildShotGraph, keyframeMappedSegment, linkedStepFiles, type ShotGraph } from "./shot-graph.js";
@@ -618,6 +626,11 @@ async function verifyRelativeMarkdownLinkTargets(projectRoot: string, issues: Ve
     if (isIngestedReferenceRawPath(relPath)) {
       continue;
     }
+    const sourceStepDir = normalizeProjectRelPath(relPath).split("/")[0] ?? "";
+    const sourceStep = stepByDir.get(sourceStepDir);
+    if (step !== undefined && sourceStep !== undefined && sourceStep > step) {
+      continue;
+    }
     const fullPath = path.join(projectRoot, relPath);
     const content = await fs.readFile(fullPath, "utf8");
     const searchableContent = stripInlineCodeSpans(stripFencedCodeBlocks(content));
@@ -938,7 +951,11 @@ async function verifyStep4PlatformExecutionSettings(
       const rawPromptBody =
         extractFirstFencedBlock(promptBlock) ??
         promptBlock.replace(/^[ ]{0,3}(?:`{3,}|~{3,})[^\n]*$/gmu, "");
-      const promptBody = rawPromptBody.replace(/避免[：:][\s\S]*$/u, "").trim();
+      const promptBody = rawPromptBody
+        .replace(/避免[：:][\s\S]*$/u, "")
+        .replace(/(?:^|\s)--(?:v|ar|style|raw|stylize|s|sref|sw|oref|ow|no|seed|chaos|c|weird|w|tile|repeat|r|draft|hd|stop|profile|p)\b(?:\s+(?!--)[^\r\n]*)?/giu, " ")
+        .trim();
+      const bodyForLangCheck = rawPromptBody.replace(/避免[：:][\s\S]*$/u, "").trim();
       if (promptBody.length > step4MidjourneyPromptMaxLength) {
         pushIssue(issues, {
           code: "step4-midjourney-prompt-too-long",
@@ -982,7 +999,7 @@ async function verifyStep4PlatformExecutionSettings(
           path: relPath
         });
       }
-      if (cjkPattern.test(promptBody)) {
+      if (cjkPattern.test(bodyForLangCheck)) {
         pushIssue(issues, {
           code: "invalid-step4-midjourney-copyable-language",
           message: "Step 4 midjourney copyable prompt must be English",
@@ -1399,6 +1416,86 @@ async function verifyStep2DeclaredAssetUsage(
   }
 }
 
+function stripStoryboardKeyframeSection(markdown: string): string {
+  const lines = markdown.split(/\r?\n/u);
+  const kept: string[] = [];
+  let skipLevel: number | null = null;
+  let fence: CodeFenceState | null = null;
+  for (const line of lines) {
+    const updated = updateCodeFenceState(line, fence);
+    const wasInFence = fence !== null;
+    fence = updated.next;
+    if (updated.isFenceLine || wasInFence) {
+      if (skipLevel === null) {
+        kept.push(line);
+      }
+      continue;
+    }
+    const headingMatch = line.match(/^(#{1,6})\s+(.+?)\s*$/u);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length;
+      const headingText = headingMatch[2] ?? "";
+      if (skipLevel !== null && level <= skipLevel) {
+        skipLevel = null;
+      }
+      if (skipLevel === null && level === 2 && headingText.includes("关键帧")) {
+        skipLevel = level;
+        continue;
+      }
+    }
+    if (skipLevel === null) {
+      kept.push(line);
+    }
+  }
+  return kept.join("\n");
+}
+
+const SUFFIXED_REFERENCE_TOKEN_PATTERN = /(?:三视图|场景图|道具图|风格图|参考图|衔接帧)$/u;
+
+function extractSegmentNonKeyframeAssets(
+  nonKeyframeMarkdown: string,
+  declaredTokens?: ReadonlySet<string>
+): ReferenceAssetToken[] {
+  const raw = declaredTokens
+    ? extractBoundReferenceAssetsWithEntityRefs(nonKeyframeMarkdown, {
+        step: 3,
+        excludeSections: true,
+        declaredTokens
+      })
+    : extractBoundReferenceAssets(nonKeyframeMarkdown, {
+        step: 3,
+        excludeSections: true
+      });
+  return raw.filter((asset) => SUFFIXED_REFERENCE_TOKEN_PATTERN.test(asset.token));
+}
+
+function isReferenceAssetSatisfiedInStep4(
+  expected: ReferenceAssetToken,
+  actualTokens: readonly ReferenceAssetToken[],
+  step4AssetSource: string
+): boolean {
+  if (actualTokens.some((actual) => actual.token === expected.token)) {
+    return true;
+  }
+  if (
+    actualTokens.some(
+      (actual) =>
+        actual.kind === expected.kind &&
+        (actual.name.startsWith(`${expected.name}_`) ||
+          actual.name.startsWith(`${expected.name}-`) ||
+          actual.name.startsWith(`${expected.name}·`))
+    )
+  ) {
+    return true;
+  }
+  const escapedName = expected.name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const barePattern = new RegExp(
+    `@${escapedName}(?=$|[\\s，。、；;：:（）()【】\\[\\]<>《》"'\`])`,
+    "u"
+  );
+  return barePattern.test(step4AssetSource);
+}
+
 async function verifyStep3Step4Traceability(
   projectRoot: string,
   graph: ShotGraph,
@@ -1406,7 +1503,8 @@ async function verifyStep3Step4Traceability(
   contentTreeMode = false,
   keyframeMode: KeyframeMode = "all",
   imagePlatform?: Platform,
-  approvedLocalKeyframeKeys?: ReadonlySet<string>
+  approvedLocalKeyframeKeys?: ReadonlySet<string>,
+  declaredTokens?: ReadonlySet<string>
 ): Promise<void> {
   const graphPaths = new Set(graph.files.map((file) => file.relPath));
   for (const shot of graph.shots) {
@@ -1428,6 +1526,7 @@ async function verifyStep3Step4Traceability(
       // 不要求镜头汇总里再手写一遍 04 链接；缺文件由内容树检查负责报。
       // 若对应分镜文件（分镜-NN.md）自身声明了 @ 参考资产，则按该分镜声明的资产子集核对单张关键帧，
       // 避免把同镜头其他分镜的场景/道具参考图强塞进无关关键帧。
+      const shotDirRel = path.posix.dirname(relPath);
       for (const imagePrompt of shot.imagePrompts) {
         const step4Content = imagePrompt.content;
         if (
@@ -1442,34 +1541,47 @@ async function verifyStep3Step4Traceability(
         }
         let expectedAssets = requiredReferenceAssets;
         const mappedSegment = keyframeMappedSegment(step4Content);
-        if (mappedSegment !== null) {
+        if (mappedSegment !== undefined && mappedSegment !== null) {
           const siblingStoryboardPath = path.join(
             projectRoot,
             ...path.posix
-              .join(path.posix.dirname(relPath), `分镜-${String(mappedSegment).padStart(2, "0")}.md`)
+              .join(shotDirRel, `分镜-${String(mappedSegment).padStart(2, "0")}.md`)
               .split("/")
           );
           if (await fs.pathExists(siblingStoryboardPath)) {
-            const ownAssets = extractBoundReferenceAssets(await fs.readFile(siblingStoryboardPath, "utf8"), {
+            const storyboardRaw = await fs.readFile(siblingStoryboardPath, "utf8");
+            const nonKeyframeAssets = extractSegmentNonKeyframeAssets(
+              stripStoryboardKeyframeSection(storyboardRaw),
+              declaredTokens
+            );
+            const ownAllAssets = extractBoundReferenceAssets(storyboardRaw, {
               step: 3,
               excludeSections: true
             });
-            if (ownAssets.length > 0) {
-              expectedAssets = ownAssets;
+            if (nonKeyframeAssets.length > 0) {
+              expectedAssets = nonKeyframeAssets;
+            } else if (ownAllAssets.length > 0) {
+              expectedAssets = ownAllAssets;
             }
           } else {
-            // 单文件镜头模式下没有同级 分镜-NN.md，改为从同一镜头文件解析对应分镜段自身的参考资产。
+            // 单文件镜头模式下没有同级 分镜-NN.md，改为从同一镜头文件解析对应分镜段非关键帧部分的参考资产。
             const parsedSingle = parseSingleFileShot(relPath, content, shot.id);
             const matchedSegment = parsedSingle.storyboards.find(
               (segment) => segment.document.storyboardNumber === mappedSegment
             );
             if (matchedSegment) {
-              const ownAssets = extractBoundReferenceAssets(matchedSegment.document.raw, {
+              const nonKeyframeAssets = extractSegmentNonKeyframeAssets(
+                matchedSegment.document.promptSection,
+                declaredTokens
+              );
+              const ownAllAssets = extractBoundReferenceAssets(matchedSegment.document.raw, {
                 step: 3,
                 excludeSections: true
               });
-              if (ownAssets.length > 0) {
-                expectedAssets = ownAssets;
+              if (nonKeyframeAssets.length > 0) {
+                expectedAssets = nonKeyframeAssets;
+              } else if (ownAllAssets.length > 0) {
+                expectedAssets = ownAllAssets;
               }
             }
           }
@@ -1480,9 +1592,12 @@ async function verifyStep3Step4Traceability(
             imagePlatform === "midjourney"
               ? sectionAfterHeading(step4Content, "## 中文完整版本")
               : step4Content;
-          const missingAssets = missingReferenceAssets(
-            expectedAssets,
-            extractBoundReferenceAssets(step4AssetSource, { step: 4, excludeSections: true })
+          const actualStep4Assets = extractBoundReferenceAssets(step4AssetSource, {
+            step: 4,
+            excludeSections: true
+          });
+          const missingAssets = expectedAssets.filter(
+            (asset) => !isReferenceAssetSatisfiedInStep4(asset, actualStep4Assets, step4AssetSource)
           );
           for (const asset of missingAssets) {
             pushIssue(issues, {
@@ -1607,7 +1722,8 @@ async function verifyStep5PlatformExecutionSettings(
   issues: VerificationIssue[],
   configuredVideoModel?: string,
   maxShotSeconds: number = DEFAULT_MAX_SHOT_SECONDS,
-  overrides?: ShotOverridesForAssemble | null
+  overrides?: ShotOverridesForAssemble | null,
+  soundDefaults?: { videoNoMusic?: boolean; videoNoSubtitle?: boolean }
 ): Promise<void> {
   const expectedSeedanceModel = configuredVideoModel?.trim() || null;
   for (const file of graph.files.filter((candidate) => candidate.step === 5 && candidate.shotId !== undefined)) {
@@ -1650,8 +1766,10 @@ async function verifyStep5PlatformExecutionSettings(
     const manualLocked = isManualPromptOverrideActive(videoOverride);
     const expectedSoundWords: string[] = [];
     if (!manualLocked) {
-      if (videoOverride?.soundConstraints?.noMusic !== false) expectedSoundWords.push("无配乐");
-      if (videoOverride?.soundConstraints?.noSubtitle !== false) expectedSoundWords.push("无字幕");
+      const requireNoMusic = videoOverride?.soundConstraints?.noMusic ?? soundDefaults?.videoNoMusic ?? true;
+      const requireNoSubtitle = videoOverride?.soundConstraints?.noSubtitle ?? soundDefaults?.videoNoSubtitle ?? true;
+      if (requireNoMusic) expectedSoundWords.push("无配乐");
+      if (requireNoSubtitle) expectedSoundWords.push("无字幕");
     }
     const missingCopyPromptMarkers = expectedSoundWords.filter((word) => !copyPrompt.includes(word));
     const missingItems: string[] = [];
@@ -2350,10 +2468,13 @@ export async function verifyProject({
   const contentTreeMode = contentMode.mode === "content-tree";
   const shotGraph = step === undefined || step >= 3 ? await buildShotGraph(projectRoot) : { groups: [], shots: [], files: [], ungroupedShotFiles: [], duplicateShotFiles: [], groupMismatches: [] };
   const hasStep4Files = shotGraph.files.some((file) => file.step === 4);
-  const checkStep4 = (step === undefined || step >= 4) && (keyframeMode !== "skip" || hasStep4Files);
+  const effectivelySkipStep4 = keyframeMode === "skip" || config?.platforms.image.default === "none";
+  const checkStep4 = (step === undefined || step >= 4) && (!effectivelySkipStep4 || hasStep4Files);
   const approvedLocalKeyframeKeys = new Set<string>();
+  let declaredTokens: ReadonlySet<string> | undefined;
   if (checkStep4) {
     const materialIndex = await loadMaterialIndex(projectRoot);
+    declaredTokens = materialIndex.declaredTokens;
     for (const shot of shotGraph.shots) {
       for (const approved of findApprovedLocalKeyframesForShot(projectRoot, materialIndex, shot.id)) {
         approvedLocalKeyframeKeys.add(`${shot.id}/${approved.keyframeId}`);
@@ -2388,23 +2509,29 @@ export async function verifyProject({
       contentTreeMode,
       keyframeMode,
       config?.platforms.image.default,
-      approvedLocalKeyframeKeys
+      approvedLocalKeyframeKeys,
+      declaredTokens
     );
   }
   if (step === undefined || step >= 5) {
-    if (keyframeMode !== "skip" || hasStep4Files) {
+    if (!effectivelySkipStep4 || hasStep4Files) {
       await verifyStep4Step5ReferenceAssets(shotGraph, issues);
     }
     await verifyStep5NegativeConstraints(shotGraph, issues);
     if (config?.platforms.video.default) {
       const overrides = await readShotOverridesForAssemble(projectRoot);
+      const extendedConfig = config as ExtendedProjectConfig;
       await verifyStep5PlatformExecutionSettings(
         shotGraph,
         config.platforms.video.default,
         issues,
         config.platforms.video.model,
         maxShotSeconds,
-        overrides
+        overrides,
+        {
+          videoNoMusic: extendedConfig.video_no_music,
+          videoNoSubtitle: extendedConfig.video_no_subtitle
+        }
       );
     }
   }

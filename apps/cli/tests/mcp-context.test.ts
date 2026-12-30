@@ -371,7 +371,56 @@ describe("MCP read-only context", () => {
         projectRoot,
         pack: "official-ai-video"
       })
-    ).rejects.toThrow("missing Step directory: 01_概念策划");
+    ).rejects.toThrow("missing Step directory: 02_世界设定");
+  });
+
+  test("allows absent 01_概念策划 (and 04_关键帧生成 when image=none or keyframe_mode=skip) and exposes deviations + Step 6 EDL boundary", async () => {
+    const projectRoot = await createChineseMcpProject();
+    await fs.remove(path.join(projectRoot, "01_概念策划"));
+    await fs.remove(path.join(projectRoot, "04_关键帧生成"));
+    await fs.writeFile(
+      path.join(projectRoot, "project.config.yaml"),
+      [
+        "formatVersion: 1",
+        'minAppVersion: "0.1.0"',
+        "pack: official-ai-video",
+        "ide: codex",
+        "platforms:",
+        "  image:",
+        "    default: none",
+        "  video:",
+        "    default: seedance",
+        "workflow:",
+        "  enhanced_flow:",
+        "    enabled: true",
+        "  keyframe_mode: skip",
+        "content:",
+        "  format_version: 1"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(projectRoot, "deviations.yaml"),
+      [
+        "mode: minimal-video",
+        "deviations:",
+        "  - rule: missing-character-triview",
+        "    reason: non-narrative compilation",
+        "shots: []"
+      ].join("\n"),
+      "utf8"
+    );
+
+    const ctx = await buildMcpContext({
+      projectRoot,
+      pack: "official-ai-video"
+    });
+    expect(ctx.editBoundaries.generated).toContain("06_执行计划/03_剪映后期剪辑清单.md");
+    expect(ctx.deviations?.mode).toBe("minimal-video");
+    expect(ctx.deviations?.entries).toEqual([
+      { rule: "missing-character-triview", reason: "non-narrative compilation" }
+    ]);
+    expect(ctx.shots.every((shot) => shot.effectiveKeyframeSkipped === true)).toBe(true);
   });
   test("exposes LibTV progress and summary fields through MCP context", async () => {
     const projectRoot = await createChineseMcpProject();

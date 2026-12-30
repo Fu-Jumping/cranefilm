@@ -187,10 +187,17 @@ describe("Stage 2 Batch S2-4b: U-032 content-assemble symlink, missing-hash & CR
 
     expect(inspectAutoBlockDrift(manualBody)).toBe("missing-hash");
     expect(autoBlockDrifted(manualBody)).toBe(true);
-    // Empty and template placeholders remain non-drifted for first-time assembly
+    // Empty and template placeholders (including single fenced wrappers) remain non-drifted for first-time assembly
     expect(autoBlockDrifted("")).toBe(false);
     expect(autoBlockDrifted("（待拼装）")).toBe(false);
     expect(autoBlockDrifted("（待刷新）")).toBe(false);
+    expect(autoBlockDrifted("```text\n（待整理）\n```")).toBe(false);
+    expect(autoBlockDrifted("~~~text\n（待刷新）\n~~~")).toBe(false);
+    expect(autoBlockDrifted("```text\n\n```")).toBe(false);
+    // Tampered fenced blocks or extra text outside the fence still trigger drift
+    expect(autoBlockDrifted("```text\n（待整理）\n```\n手写补充")).toBe(true);
+    expect(autoBlockDrifted("```text\n（待整理）\n手写正文\n```")).toBe(true);
+    expect(autoBlockDrifted("```text\n手写提示词\n```")).toBe(true);
 
     // Non-force assemble must preserve user text and report content-summary-manual-drift
     const nonForce = await assembleContentTree(projectRoot, { force: false });
@@ -211,6 +218,20 @@ describe("Stage 2 Batch S2-4b: U-032 content-assemble symlink, missing-hash & CR
     const afterForce = await fs.readFile(shotAbs, "utf8");
     expect(afterForce).not.toContain(manualBody);
     expect(afterForce).toContain("<!-- avw:auto:hash=");
+
+    // Unhashed fenced placeholder in 完整视频提示词预览 refreshes cleanly without --force
+    const withFencedPlaceholder = afterForce.replace(
+      /<!-- avw:auto:start name=完整视频提示词预览 -->[\s\S]*?<!-- avw:auto:end name=完整视频提示词预览 -->/u,
+      "<!-- avw:auto:start name=完整视频提示词预览 -->\n```text\n（待整理）\n```\n<!-- avw:auto:end name=完整视频提示词预览 -->"
+    );
+    expect(withFencedPlaceholder).not.toBe(afterForce);
+    await fs.writeFile(shotAbs, withFencedPlaceholder, "utf8");
+    const refreshedFenced = await assembleContentTree(projectRoot, { force: false });
+    expect(refreshedFenced.ok).toBe(true);
+    expect(refreshedFenced.issues.some((issue) => issue.code === "content-summary-manual-drift")).toBe(false);
+    const afterFencedRefresh = await fs.readFile(shotAbs, "utf8");
+    expect(afterFencedRefresh).toContain("<!-- avw:auto:hash=");
+    expect(afterFencedRefresh).not.toContain("（待整理）");
   });
 
   test("U-032: rejects interior symlinks on target dirs and .tmp/content-backup without modifying external files", async () => {

@@ -63,9 +63,9 @@
 ### Seedance 与即梦（dreamina）平台设置
 
 - 默认视频平台：`seedance` 或 `dreamina`（配置在 `project.config.yaml` 的 `platforms.video.default`）
-- 执行模型：`Seedance 2.0`（若配置 `platforms.video.model` 如 `Seedance 2.5`，则按配置值渲染与校验；`dreamina` 平台可通过 `dreamina-canvas` 对接 Seedance 2.5 全能参考 `m2v` 与首尾帧 `first_last_frame`，具体可用模型与时长集合以 `dreamina-canvas model ls --type video` 实时结果为准）
+- 执行模型：`Seedance 2.0`（若配置 `platforms.video.model` 如 `Seedance 2.5`，则按配置值渲染与校验；LibTV 视频生成同样支持按 `platforms.video.model` 回退，并可通过 `libtv.video_settings.modeType` 或单镜覆写显式指定 `frames2video` / `singleImage2video` / `mixed2video`；`dreamina` 平台可通过 `dreamina-canvas` 对接 Seedance 2.5 全能参考 `m2v` 与首尾帧 `first_last_frame`，具体可用模型与时长集合以 `dreamina-canvas model ls --type video` 实时结果为准）
 - 参考模式：`全能参考模式`（`dreamina` 画布下对应 `m2v` 全能参考，亦支持 `first_last_frame` 首尾帧）
-- 输入方式：有已选关键帧时为 `参考素材 + 文本提示词`（含关键帧）；当 `workflow.keyframe_mode` 为 `on_demand` / `skip` 且本镜无独立关键帧时，为 `多图参考直驱 + 文字提示词（无独立关键帧）`
+- 输入方式：有已选关键帧时为 `参考素材 + 文本提示词`（含关键帧；`platforms.image.default: none` 或 `workflow.keyframe_mode: skip` 下通过 `shot batch-from-images` / `media import-batch --category keyframe` 导入并审核通过的本地关键帧可直接进入图生视频）；当 `workflow.keyframe_mode` 为 `on_demand` / `skip` 且本镜无独立关键帧时，为 `多图参考直驱 + 文字提示词（无独立关键帧）`
 - 目标时长：默认软上限 `15 秒`、常规创作上限 `30 秒`，显式配置 `platforms.video.max_shot_seconds` 最高允许 `120 秒`
 - 必须声明画幅、参考素材、素材上传顺序和负面约束
 - 项目事实源继续使用 `@角色三视图`、`@场景图`、`@道具图`、`@风格图`、`@衔接帧`、关键帧相对路径等语义引用；`03_分镜与镜头/` 源文件中若带有 V6 双向实体引用 `[@显示名](ref:实体编号)`，外部 AI 修改文案时**严禁剥离 `(ref:...)` 稳定编号**，`content assemble` 会在生成 Step 5 总单 `可复制提示词` 时自动去除 `(ref:...)` 包装，输出干净的 `@显示名`
@@ -109,7 +109,8 @@
 
 ### 声音与字幕默认规则
 
-- 所有正式可复制提示词必须显式写出“无配乐、无字幕”。
+- 所有正式可复制提示词默认显式写出“无配乐、无字幕”；当 `project.config.yaml` 显式设置 `video_no_music: false` 或 `video_no_subtitle: false` 时，按项目配置放松对应约束。
+- 对无人物、无台词的非叙事静图微动镜头，每个 `镜头N：` 段聚焦景别、运镜、细微环境/主体动态与环境声即可，无需强编人物情绪或对白。
 - 可以写环境声、动作声、呼吸声、对白和台词。
 - 台词直接放在对应镜头段中，并与说话主体、表情和动作同步。
 

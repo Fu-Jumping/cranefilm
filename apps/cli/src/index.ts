@@ -108,6 +108,7 @@ import {
 } from "./lib/media-ingest.js";
 import { pruneMediaFiles, renderMediaPruneSummary } from "./lib/media-prune.js";
 import { assembleContentTree, checkContentConsistency, renderAssembleSummary } from "./lib/content-assemble.js";
+import { createShotsFromImages, renderBatchShotsSummary } from "./lib/shot-batch.js";
 import { withProjectFileLock } from "./lib/project-file-lock.js";
 import { initReviewBaseline, listReviewAnnotations, pushReviewBatch } from "./lib/review-queue.js";
 import { checkRoughCutPlan, exportMediaPack, refreshRoughCutPlan, renderRoughCutSummary } from "./lib/roughcut.js";
@@ -245,7 +246,9 @@ const SUPPORTED_BATCH_MEDIA_CATEGORIES: readonly BatchMediaCategoryOption[] = [
   "scene",
   "prop",
   "style",
-  "transition"
+  "transition",
+  "keyframe",
+  "video"
 ];
 const SUPPORTED_SHOT_VIDEO_STATUSES: readonly ShotVideoProgressStatus[] = ["passed", "generated", "failed"];
 const ASPECT_RATIO_PATTERN = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u;
@@ -382,6 +385,7 @@ program
   .option("--profile <profile>", "Workflow profile: standard or agile")
   .option("--keyframe-mode <mode>", "Keyframe mode: all, on_demand, or skip")
   .option("--aspect-ratio <ratio>", "Default project aspect ratio, e.g. 16:9 or 21:9")
+  .option("--single-file-shot", "启用单镜单文件精简模式（workflow.single_file_shot: true）", false)
   .option("--force", "Explicitly allow initializing into an existing non-empty or .git directory", false)
   .option("--json", "Output initialization result as JSON", false)
   .action((options, command) => runCliAction(async () => {
@@ -445,6 +449,7 @@ program
       ...(parsedProfile ? { profile: parsedProfile } : {}),
       ...(parsedKeyframeMode ? { keyframeMode: parsedKeyframeMode } : {}),
       ...(parsedAspectRatio ? { aspectRatio: parsedAspectRatio } : {}),
+      ...(options.singleFileShot === true ? { singleFileShot: true } : {}),
       force: options.force === true
     });
     if (jsonMode) {
@@ -1320,7 +1325,9 @@ mediaCommand
   .description("批量扫描本地图片目录（auto 模式同时识别显式镜头关键帧图片与显式镜头视频），自动归类并按单资产独立版本入库到对应实体目录、衔接帧目录或镜头目录，生成图文冲突对账清单")
   .argument("<dir>", "待批量导入的本地素材目录")
   .requiredOption("--project <path>")
-  .option("--category <category>", "auto, character, scene, prop, style, or transition", "auto")
+  .option("--category <category>", "auto, character, scene, prop, style, transition, keyframe, or video", "auto")
+  .option("--map-by-order", "在 --category keyframe|video 时，按文件名排序依次映射到 镜头-NNN（起始号由 --start-shot 控制）", false)
+  .option("--start-shot <n>", "搭配 --map-by-order 使用的起始镜头编号（默认 1）")
   .option("--approve", "将入库候选标为已审可用（accepted）", false)
   .option("--enable", "将设定/衔接帧多视角参考图写入启用清单 active_variants[]（搭配 --approve 时标记 selected: true；镜头关键帧与镜头视频沿用单选，不经此开关自动选用，请使用 cranefilm media select 确认选用）", false)
   .option("--platform <text>", "外部生成平台（如 Midjourney / 即梦 / 可灵等）")
@@ -1333,6 +1340,7 @@ mediaCommand
   .action((dir, options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
     const category = parseBatchMediaCategory(options.category);
+    const startShotNumber = parseOptionalPositiveIntegerOption(options.startShot, "start-shot");
     const resolvedDir = path.isAbsolute(dir)
       ? dir
       : fs.existsSync(path.resolve(dir))
@@ -1344,6 +1352,8 @@ mediaCommand
         projectRoot,
         sourceDir: resolvedDir,
         category,
+        mapByOrder: options.mapByOrder === true,
+        ...(startShotNumber !== undefined ? { startShotNumber } : {}),
         approve: options.approve === true,
         enable: options.enable === true,
         ...(options.platform ? { platform: options.platform } : {}),
@@ -1864,6 +1874,65 @@ contentCommand
     process.exitCode = 1;
   }, cliActionOptions(command)));
 
+const shotCommand = program
+  .command("shot")
+  .description("批量创建或管理内容树镜头（复用现有场/镜头组/镜头目录骨架）");
+
+shotCommand
+  .command("batch-from-images")
+  .description("一键把一组本地成品图片创建为并列镜头（不伪造 Step 2 设定），默认收编并审选为本地关键帧后刷新总单，直达 Step 5 视频就绪")
+  .argument("[dir]", "包含本地成品图片的目录（可与 --file 搭配或二选一）")
+  .requiredOption("--project <path>")
+  .option("--file <path>", "单个本地图片文件，可重复", collectRepeatedOption)
+  .option("--scene <id>", "目标场编号（如 scene-001 或 场-001；默认复用首场或新建 场-001）")
+  .option("--group <id>", "目标镜头组编号（如 group-001 或 镜头组-001；默认复用首组或新建 镜头组-001）")
+  .option("--duration <seconds>", "每镜默认时长（整数秒，须 <= platforms.video.max_shot_seconds；默认 5）")
+  .option("--motion <text>", "统一的克制运镜提示语（写入各镜分镜视频提示词）")
+  .option("--group-prefix <text>", "可选：写入镜头组总览「组公共前段」人工区块，自动拼入本组各镜视频提示词")
+  .option("--group-suffix <text>", "可选：写入镜头组总览「组公共后段」人工区块，自动拼入本组各镜视频提示词")
+  .option("--no-approve", "仅收编关键帧，暂不标记已审选用")
+  .option("--dry-run", "只预览将创建的镜头与关键帧归档路径，不写盘", false)
+  .option("--json", "输出 JSON 结果", false)
+  .action((dir, options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const projectRoot = path.resolve(options.project);
+    const durationSeconds = parseOptionalPositiveIntegerOption(options.duration, "duration");
+    const files = Array.isArray(options.file) ? (options.file as string[]) : undefined;
+    const resolvedDir = dir
+      ? path.isAbsolute(dir)
+        ? dir
+        : fs.existsSync(path.resolve(dir))
+          ? path.resolve(dir)
+          : dir
+      : undefined;
+    const runBatch = () =>
+      createShotsFromImages({
+        projectRoot,
+        ...(resolvedDir ? { sourceDir: resolvedDir } : {}),
+        ...(files && files.length > 0 ? { files } : {}),
+        ...(options.scene ? { sceneId: options.scene } : {}),
+        ...(options.group ? { groupId: options.group } : {}),
+        ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+        ...(options.motion ? { motionText: options.motion } : {}),
+        ...(options.groupPrefix ? { groupPrefix: options.groupPrefix } : {}),
+        ...(options.groupSuffix ? { groupSuffix: options.groupSuffix } : {}),
+        approve: options.approve !== false,
+        dryRun: options.dryRun === true
+      });
+    let result;
+    if (options.dryRun === true) {
+      result = await runBatch();
+    } else {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", runBatch);
+    }
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    console.log(renderBatchShotsSummary(result));
+  }, cliActionOptions(command)));
+
 const roughcutCommand = program
   .command("roughcut")
   .description("Rough-cut delivery: shot order and version selection (D1), media pack (D2), JianYing draft (D3)");
@@ -1926,6 +1995,11 @@ roughcutCommand
   .option("--drafts-root <path>", "JianYing drafts root directory (default: derived from the draft index)")
   .option("--index-file <path>", "Path of root_meta_info.json (default: %LOCALAPPDATA%\\JianyingPro\\...\\root_meta_info.json)")
   .option("--jycrypto <path>", "Path of the bundled jycrypto.exe (default: vendor/win-x64 next to the CLI)")
+  .option("--width <n>", "Canvas width override (default: derived from project aspect_ratio)")
+  .option("--height <n>", "Canvas height override (default: derived from project aspect_ratio)")
+  .option("--keep-missing-gaps", "Preserve black-gap timeline slots for missing shots instead of collapsing them", false)
+  .option("--bgm <path>", "Optional background music audio file copied into draft materials/audio/")
+  .option("--chapter-titles", "Add a text track with short chapter title cards at the start of each segment", false)
   .action((options, command) => runCliAction(async () => {
     const jianyingDir = options.jianyingDir !== undefined ? path.resolve(options.jianyingDir) : discoverJianyingDir();
     if (jianyingDir === null) {
@@ -1957,13 +2031,20 @@ roughcutCommand
     const jycryptoPath = options.jycrypto !== undefined
       ? path.resolve(options.jycrypto)
       : fs.existsSync(defaultJycrypto) ? defaultJycrypto : fallbackJycrypto;
+    const canvasWidth = parseOptionalPositiveIntegerOption(options.width, "width");
+    const canvasHeight = parseOptionalPositiveIntegerOption(options.height, "height");
     const result = await generateJianyingDraft({
       projectRoot: path.resolve(options.project),
       jianyingDir,
       jycryptoPath,
       draftsRoot,
       indexFilePath,
-      ...(options.name !== undefined ? { draftName: options.name } : {})
+      ...(options.name !== undefined ? { draftName: options.name } : {}),
+      ...(canvasWidth !== undefined ? { canvasWidth } : {}),
+      ...(canvasHeight !== undefined ? { canvasHeight } : {}),
+      ...(options.keepMissingGaps === true ? { keepMissingGaps: true } : {}),
+      ...(options.bgm !== undefined ? { bgmPath: path.resolve(options.bgm) } : {}),
+      ...(options.chapterTitles === true ? { chapterTitles: true } : {})
     });
     console.log(renderJianyingDraftSummary(result));
     if (!result.ok) {

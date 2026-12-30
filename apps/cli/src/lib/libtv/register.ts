@@ -979,10 +979,11 @@ ${loginUrl}
   project
     .command("use")
     .argument("<project>", "画布项目 UUID")
-    .description("将当前目录绑定到画布项目，并同步其所属项目/团队")
-    .action((projectUuid, _options, command) => runCliAction(async () => {
+    .description("将目标项目目录（默认当前目录）绑定到画布项目，并同步其所属项目/团队")
+    .option("--project <path>", "本地项目目录")
+    .action((projectUuid, options, command) => runCliAction(async () => {
+      const targetDir = options.project ? await resolveProjectRoot(options.project, process.cwd()) : process.cwd();
       const backend = await backendWithCredentials(command);
-      const cwd = process.cwd();
       const detail = await backend.getProjectDetail(projectUuid);
       const workspaceId = detail.projectMeta?.folderId ?? detail.projectMeta?.projectSpaceId;
       let teamId: number | string | undefined;
@@ -994,16 +995,18 @@ ${loginUrl}
           teamId = undefined;
         }
       }
-      await writeBinding(cwd, { projectUuid, workspaceId, teamId });
-      console.log(JSON.stringify({ cwd, projectUuid, workspaceId, teamId }, null, 2));
+      await writeBinding(targetDir, { projectUuid, workspaceId, teamId });
+      console.log(JSON.stringify({ cwd: targetDir, projectUuid, workspaceId, teamId }, null, 2));
     }, libtvActionOptions(command)));
 
   project
     .command("unuse")
-    .description("解除当前目录与画布的绑定")
-    .action((_options, command) => runCliAction(async () => {
-      await clearBinding(process.cwd());
-      console.log(JSON.stringify({ unbound: true }));
+    .description("解除目标项目目录（默认当前目录）与画布的绑定")
+    .option("--project <path>", "本地项目目录")
+    .action((options, command) => runCliAction(async () => {
+      const targetDir = options.project ? await resolveProjectRoot(options.project, process.cwd()) : process.cwd();
+      await clearBinding(targetDir);
+      console.log(JSON.stringify({ cwd: targetDir, unbound: true }));
     }, libtvActionOptions(command)));
 
   project
@@ -1627,7 +1630,9 @@ ${loginUrl}
         result.summary.keyframes.unknown > 0 ||
         result.summary.videos.unknown > 0 ||
         result.summary.keyframes.downloadFailed > 0 ||
-        result.summary.videos.downloadFailed > 0
+        result.summary.videos.downloadFailed > 0 ||
+        result.summary.keyframes.failures.length > 0 ||
+        result.summary.videos.failures.length > 0
       ) {
         process.exitCode = 1;
       }
@@ -1681,6 +1686,14 @@ ${loginUrl}
     .option("--project <path>", "本地项目目录")
     .action((options, command) => runCliAction(async () => {
       const projectRoot = await resolveProjectRoot(options.project, process.cwd());
+      const binding = await readBinding(projectRoot);
+      if (!binding?.projectUuid) {
+        throw new CliUserError(
+          "当前项目尚未绑定 LibTV 画布，请先执行 libtv project use <项目UUID> --project <path>。",
+          undefined,
+          "missing-libtv-binding"
+        );
+      }
       const backend = await backendWithCredentials(command);
       const status = await buildStatus(projectRoot, backend);
       console.log(renderStatus(status));

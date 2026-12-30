@@ -468,11 +468,18 @@ function buildSentenceMatchRegex(sentence: string): RegExp | null {
   return new RegExp(source, "u");
 }
 
+const NON_DIALOGUE_SCRIPT_QUOTE_PATTERN =
+  /^>\s*(?:\*\*|`)?(?:格式|提示|写什么|不写什么|说明|使用方式|填写|注意|本文件|每场写清|示例)/u;
+const SCRIPT_TEMPLATE_RUBRIC_PATTERN = /发生什么、人物处境|与前后场的衔接|情绪走向/u;
+
 function extractScriptDialogueQuotes(scriptContent: string): string[] {
   const quotes: string[] = [];
   for (const rawLine of scriptContent.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line.startsWith(">")) {
+      continue;
+    }
+    if (NON_DIALOGUE_SCRIPT_QUOTE_PATTERN.test(line) || SCRIPT_TEMPLATE_RUBRIC_PATTERN.test(line)) {
       continue;
     }
     for (const match of line.matchAll(/[“「]([^”」]+)[”」]/gu)) {
@@ -957,5 +964,47 @@ export async function lintProjectPrompts({
     }
   }
 
-  return { issues, warnings };
+  return { issues, warnings: collapseRepeatedWarnings(warnings) };
+}
+
+const COLLAPSIBLE_LINT_WARNING_CODES = new Set([
+  "prompt-compass-word",
+  "prompt-meta-language",
+  "prompt-negative-in-positive"
+]);
+
+function collapseRepeatedWarnings(warnings: VerificationIssue[]): VerificationIssue[] {
+  const buckets = new Map<string, VerificationIssue[]>();
+  const order: string[] = [];
+  const passthrough: VerificationIssue[] = [];
+  for (const warning of warnings) {
+    if (!COLLAPSIBLE_LINT_WARNING_CODES.has(warning.code)) {
+      passthrough.push(warning);
+      continue;
+    }
+    const key = `${warning.code}::${warning.message}`;
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.push(warning);
+    } else {
+      buckets.set(key, [warning]);
+      order.push(key);
+    }
+  }
+  const collapsed: VerificationIssue[] = [];
+  for (const key of order) {
+    const items = buckets.get(key)!;
+    const distinctPaths = [...new Set(items.map((item) => item.path).filter((p): p is string => Boolean(p)))];
+    if (items.length >= 3 && distinctPaths.length >= 3) {
+      const samplePaths = distinctPaths.slice(0, 3).join("、") + (distinctPaths.length > 3 ? " 等" : "");
+      collapsed.push({
+        code: items[0]!.code,
+        path: distinctPaths[0],
+        message: `${items[0]!.message}（共 ${items.length} 处，如 ${samplePaths}；若来自公共前缀，请在一处统一修改）`
+      });
+    } else {
+      collapsed.push(...items);
+    }
+  }
+  return [...passthrough, ...collapsed];
 }

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { CliUserError } from "../src/lib/cli-errors.js";
 import { assembleContentTree } from "../src/lib/content-assemble.js";
 import { LibTvApiClient, LibTvApiError } from "../src/lib/libtv/api.js";
-import { applyPlan } from "../src/lib/libtv/apply.js";
+import { applyPlan, renderApplySummary } from "../src/lib/libtv/apply.js";
 import { buildLibTvPlan, resolveLibtvImageModel } from "../src/lib/libtv/assets.js";
 import type { LibTvBackend } from "../src/lib/libtv/backend.js";
 import {
@@ -1379,8 +1379,13 @@ describe("U-010: LibTvApiClient redirect refusal, baseUrl validation & subpath p
       timeoutMs: 3000
     });
     expect(res.summary.keyframes.generated).toBe(0);
-    expect(res.summary.keyframes.skipped).toBe(1);
+    expect(res.summary.keyframes.failed).toBe(1);
+    expect(res.summary.keyframes.skipped).toBe(0);
     expect(res.summary.keyframes.failures.some((f) => f.reason === "missing-anchor-nodes")).toBe(true);
+    const summaryText = renderApplySummary(res);
+    expect(summaryText).toContain("失败 1");
+    expect(summaryText).toContain("跳过 0");
+    expect(summaryText).toContain("[missing-anchor-nodes]");
     expect(backend.getTotalGenerationCallCount()).toBe(0);
     expect(res.actions.some((line) => line.includes("@探险者三视图") && line.includes("--only anchors"))).toBe(true);
   });

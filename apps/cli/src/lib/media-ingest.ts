@@ -79,7 +79,7 @@ import {
 } from "./media-records.js";
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"]);
-const BATCH_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS;
+export const BATCH_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS;
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".webm", ".mkv"]);
 const ALL_EXTENSIONS = new Set([...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS]);
 
@@ -94,7 +94,7 @@ const EXPLICIT_BATCH_SHOT_KEYFRAME_PATTERN =
   /(?:^|[\\/_\s-])(?:镜头|shot)[-_ ]?(\d+[a-z]?)[-_ ]*(?:关键帧|keyframe|kf)[-_ ]?(\d+)(?=$|[^0-9a-z])/iu;
 const EXPLICIT_BATCH_SHOT_VIDEO_PATTERN = /(?:^|[\\/_\s-])(?:镜头|shot)[-_ ]?(\d+[a-z]?)(?=$|[^0-9a-z])/iu;
 
-async function validateMediaPayload(
+export async function validateMediaPayload(
   filePath: string,
   extWithDot: string,
 ): Promise<{ ok: true; size: number } | { ok: false; reason: string }> {
@@ -993,7 +993,9 @@ export function renderMediaIngestSummary(result: MediaIngestResult): string {
         ref.record.relativePath +
         "（" +
         (ref.deduplicated ? "已去重复用" : "新增入库") +
-        "，已登记至 .cranefilm/references.json）"
+        "，" +
+        (result.dryRun ? "将登记至" : "已登记至") +
+        " .cranefilm/references.json）"
     );
   }
   if (result.items.length > 0) {
@@ -1192,13 +1194,23 @@ export function ingestIdentityKey(identity: MediaIdentity): string {
   return mediaIdentityCanonicalKey(identity);
 }
 
-export type BatchMediaCategoryOption = "auto" | "character" | "scene" | "prop" | "style" | "transition";
-export type BatchMediaResolvedCategory = Exclude<BatchMediaCategoryOption, "auto">;
+export type BatchMediaCategoryOption =
+  | "auto"
+  | "character"
+  | "scene"
+  | "prop"
+  | "style"
+  | "transition"
+  | "keyframe"
+  | "video";
+export type BatchMediaResolvedCategory = Exclude<BatchMediaCategoryOption, "auto" | "keyframe" | "video">;
 
 export interface ImportBatchMediaArgs {
   projectRoot: string;
   sourceDir: string;
   category?: BatchMediaCategoryOption;
+  mapByOrder?: boolean;
+  startShotNumber?: number;
   approve?: boolean;
   enable?: boolean;
   dryRun?: boolean;
@@ -1294,7 +1306,7 @@ function classifyBatchImage(
   classificationSource: "explicit" | "keyword" | "fallback";
   needsReview: boolean;
 } {
-  if (explicitCategory && explicitCategory !== "auto") {
+  if (explicitCategory && explicitCategory !== "auto" && explicitCategory !== "keyframe" && explicitCategory !== "video") {
     return { category: explicitCategory, classificationSource: "explicit", needsReview: false };
   }
   const normalized = relSourcePath.toLowerCase();
@@ -1594,6 +1606,11 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     shotId: string;
   }> = [];
   const subjectCounts = new Map<string, number>();
+  const mapByOrder = args.mapByOrder === true;
+  let nextOrderedShotNumber =
+    Number.isInteger(args.startShotNumber) && (args.startShotNumber ?? 0) >= 1
+      ? args.startShotNumber!
+      : 1;
 
   for (const filePath of allFiles) {
     const relFromSource = path.relative(sourceDir, filePath).split(path.sep).join("/");
@@ -1605,11 +1622,18 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
       continue;
     }
     if (isVideo) {
-      // 仅在自动分类模式且文件名显式包含镜头编号（镜头-001 / shot-001）时才识别为镜头视频，不破坏普通视频跳过行为。
+      if (args.category && args.category !== "auto" && args.category !== "video") {
+        skipped.push(relFromSource);
+        continue;
+      }
       const stem = path.basename(filePath, ext);
-      const shotMatch =
-        !args.category || args.category === "auto" ? stem.match(EXPLICIT_BATCH_SHOT_VIDEO_PATTERN) : null;
-      if (!shotMatch) {
+      const shotMatch = stem.match(EXPLICIT_BATCH_SHOT_VIDEO_PATTERN);
+      let resolvedShotId: string | null = shotMatch ? "shot-" + padShotToken(shotMatch[1]!) : null;
+      if (!resolvedShotId && args.category === "video" && mapByOrder) {
+        resolvedShotId = "shot-" + pad(String(nextOrderedShotNumber), 3);
+        nextOrderedShotNumber += 1;
+      }
+      if (!resolvedShotId) {
         skipped.push(relFromSource);
         continue;
       }
@@ -1627,8 +1651,13 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
         filePath: safeFile,
         relFromSource,
         ext,
-        shotId: "shot-" + padShotToken(shotMatch[1]!)
+        shotId: resolvedShotId
       });
+      continue;
+    }
+
+    if (args.category === "video") {
+      skipped.push(relFromSource);
       continue;
     }
 
@@ -1640,6 +1669,31 @@ export async function importBatchMediaFiles(args: ImportBatchMediaArgs): Promise
     const payloadCheck = await validateMediaPayload(safeFile, ext);
     if (!payloadCheck.ok) {
       skipped.push(`${relFromSource}（${payloadCheck.reason}）`);
+      continue;
+    }
+    if (args.category === "keyframe") {
+      const stem = path.basename(safeFile, ext);
+      const keyframeMatch = stem.match(EXPLICIT_BATCH_SHOT_KEYFRAME_PATTERN);
+      if (keyframeMatch) {
+        candidateKeyframes.push({
+          filePath: safeFile,
+          relFromSource,
+          ext,
+          shotId: "shot-" + padShotToken(keyframeMatch[1]!),
+          keyframeId: "keyframe-" + pad(keyframeMatch[2]!, 2)
+        });
+      } else if (mapByOrder) {
+        candidateKeyframes.push({
+          filePath: safeFile,
+          relFromSource,
+          ext,
+          shotId: "shot-" + pad(String(nextOrderedShotNumber), 3),
+          keyframeId: "keyframe-01"
+        });
+        nextOrderedShotNumber += 1;
+      } else {
+        skipped.push(`${relFromSource}（未匹配镜头关键帧命名；可加 --map-by-order 按顺序映射）`);
+      }
       continue;
     }
     if (!args.category || args.category === "auto") {

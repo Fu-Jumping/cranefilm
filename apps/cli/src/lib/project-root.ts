@@ -2,7 +2,7 @@ import fs from "fs-extra";
 import os from "node:os";
 import path from "node:path";
 
-import { activeStepDirs } from "./constants.js";
+import { activeStepDirs, effectiveKeyframeMode } from "./constants.js";
 import { CliUserError } from "./cli-errors.js";
 import { readProjectConfig } from "./project-config.js";
 import type { ProjectConfig, VerificationIssue } from "./types.js";
@@ -102,6 +102,14 @@ export function isSourceSubtree(targetPath: string, repoRoot: string): boolean {
   return sourceRoots.some((sourceRoot) => samePath(targetPath, sourceRoot) || isInsidePath(targetPath, sourceRoot));
 }
 
+export function optionalStepDirsForConfig(config: ProjectConfig): Set<string> {
+  const optional = new Set(["07_发布物料", "01_概念策划"]);
+  if (effectiveKeyframeMode(config) === "skip" || config.platforms.image.default === "none") {
+    optional.add("04_关键帧生成");
+  }
+  return optional;
+}
+
 export async function readWorkflowProjectConfig(
   projectRoot: string,
   currentAppVersion?: string
@@ -112,7 +120,7 @@ export async function readWorkflowProjectConfig(
     const issue = issues[0];
     throw new CliUserError(issue?.message ?? `Project root is missing valid project.config.yaml: ${projectRoot}`);
   }
-  const optionalStepDirs = new Set(["07_发布物料"]);
+  const optionalStepDirs = optionalStepDirsForConfig(config);
   for (const stepDir of activeStepDirs(config)) {
     const fullPath = path.join(projectRoot, stepDir);
     if (!(await fs.pathExists(fullPath)) || !(await fs.stat(fullPath)).isDirectory()) {

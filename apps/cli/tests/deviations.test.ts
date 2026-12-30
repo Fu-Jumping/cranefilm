@@ -311,4 +311,13 @@ describe("workflow deviation registry", () => {
     await removeShotMode(projectRoot, "镜头-002");
     expect((await readDeviations(projectRoot)).shots).toHaveLength(0);
   });
+
+  test("rejects unknown deviation rule codes when adding a deviation", async () => {
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-dev-unknown-"));
+    tempRoots.push(projectRoot);
+    await expect(
+      addDeviation(projectRoot, { rule: "nonexistent-fake-rule", reason: "typo" })
+    ).rejects.toThrow(/Unknown deviation rule/iu);
+    expect(await fs.pathExists(path.join(projectRoot, DEVIATIONS_FILE))).toBe(false);
+  });
 });

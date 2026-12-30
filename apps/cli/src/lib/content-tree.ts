@@ -1360,7 +1360,17 @@ const SEGMENT_PREFIX_PATTERN = /^镜头\s*(\d+)\s*[：:]/u;
  * 规则：分镜序号必须 1..N 连续；片段已带「镜头N：」且 N 一致时原样保留，
  * N 不一致时报 content-segment-prefix-mismatch；未带前缀时补上。
  */
-export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: StoryboardDocument[]): ShotPromptAssembly {
+export interface AssembleShotVideoPromptOptions {
+  groupPromptBefore?: string | null;
+  groupPromptAfter?: string | null;
+  includeSegDuration?: boolean;
+}
+
+export function assembleShotVideoPrompt(
+  shot: ShotDocument,
+  storyboards: StoryboardDocument[],
+  options?: AssembleShotVideoPromptOptions
+): ShotPromptAssembly {
   const issues: VerificationIssue[] = [];
   const ordered = [...storyboards].sort((left, right) => left.storyboardNumber - right.storyboardNumber);
 
@@ -1427,6 +1437,16 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
     } else {
       text = "镜头" + String(storyboard.storyboardNumber) + "：" + raw;
     }
+    if (
+      options?.includeSegDuration === true &&
+      storyboard.segmentFields.durationSeconds !== null &&
+      !/\d+\s*[秒s]/iu.test(text)
+    ) {
+      text = text.replace(
+        SEGMENT_PREFIX_PATTERN,
+        (prefix) => `${prefix}（约 ${String(storyboard.segmentFields.durationSeconds)} 秒）`
+      );
+    }
     segments.push({ storyboardId: storyboard.storyboardId, number: storyboard.storyboardNumber, text });
   }
 
@@ -1434,15 +1454,23 @@ export function assembleShotVideoPrompt(shot: ShotDocument, storyboards: Storybo
     return { text: null, segments, issues };
   }
 
+  const cleanGroupBefore = options?.groupPromptBefore
+    ? stripEntityRefSyntax(unwrapFencedBlock(options.groupPromptBefore))
+    : "";
   const cleanBefore = stripEntityRefSyntax(unwrapFencedBlock(shot.promptBefore));
   const cleanIntro = shot.introduction !== null ? stripEntityRefSyntax(unwrapFencedBlock(shot.introduction)) : "";
   const cleanAfter = stripEntityRefSyntax(unwrapFencedBlock(shot.promptAfter));
+  const cleanGroupAfter = options?.groupPromptAfter
+    ? stripEntityRefSyntax(unwrapFencedBlock(options.groupPromptAfter))
+    : "";
 
   const parts = [
+    ...(cleanGroupBefore.length > 0 && !cleanBefore.includes(cleanGroupBefore) ? [cleanGroupBefore] : []),
     cleanBefore,
     ...(shot.introductionSource === "block" && cleanIntro.length > 0 && !cleanBefore.includes(cleanIntro) ? [cleanIntro] : []),
     segments.map((segment) => segment.text).join("\n\n"),
-    cleanAfter
+    cleanAfter,
+    ...(cleanGroupAfter.length > 0 && !cleanAfter.includes(cleanGroupAfter) ? [cleanGroupAfter] : [])
   ].filter((part) => part.length > 0);
 
   return { text: parts.join("\n\n"), segments, issues };
@@ -1551,6 +1579,10 @@ export interface ContentTreeShot {
   relPath: string;
   document: ShotDocument;
   storyboards: ContentTreeStoryboard[];
+  /** 所属镜头组的可继承公共前/后段与负面约束（从 00_镜头组总览.md 可选 manual 区块读取）。 */
+  groupSharedPromptBefore?: string | null;
+  groupSharedPromptAfter?: string | null;
+  groupSharedNegatives?: string | null;
   /** 拼装结果。 */
   assembly: ShotPromptAssembly;
   issues: VerificationIssue[];
@@ -1564,6 +1596,9 @@ export interface ContentTreeGroup {
   shortTitle?: string | null;
   directoryRelPath: string;
   overviewRelPath: string;
+  sharedPromptBefore?: string | null;
+  sharedPromptAfter?: string | null;
+  sharedNegatives?: string | null;
   shots: ContentTreeShot[];
 }
 
@@ -1666,6 +1701,15 @@ export async function resolveContentMode(projectRoot: string): Promise<ContentMo
   }
 
   return { mode: "content-tree", supported: true, version, contentRoot, contentRootExists, issues };
+}
+
+function parseOptionalGroupSharedBlock(rawOverview: string, blockName: string): string | null {
+  const body = getContentBlockBody(rawOverview, blockName, "manual");
+  if (!body) return null;
+  const unwrapped = unwrapFencedBlock(body).trim();
+  if (!unwrapped) return null;
+  if (/^(?:<[^>]+>|（?(?:无|暂无|待补充|可选)）?)$/u.test(unwrapped)) return null;
+  return body;
 }
 
 /**
@@ -1799,9 +1843,23 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
           path: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory))
         });
       }
-      const groupShortTitle = (await fs.pathExists(groupOverviewAbs))
-        ? shortTitleFromTitle(firstHeading(await fs.readFile(groupOverviewAbs, "utf8")))
+      const groupOverviewRaw = (await fs.pathExists(groupOverviewAbs))
+        ? await fs.readFile(groupOverviewAbs, "utf8")
+        : "";
+      const groupShortTitle = groupOverviewRaw
+        ? shortTitleFromTitle(firstHeading(groupOverviewRaw))
         : null;
+      const groupSharedPromptBefore = groupOverviewRaw
+        ? parseOptionalGroupSharedBlock(groupOverviewRaw, CONTENT_BLOCK_NAMES.groupPromptBefore)
+        : null;
+      const groupSharedPromptAfter = groupOverviewRaw
+        ? parseOptionalGroupSharedBlock(groupOverviewRaw, CONTENT_BLOCK_NAMES.groupPromptAfter)
+        : null;
+      const groupSharedNegatives = groupOverviewRaw
+        ? parseOptionalGroupSharedBlock(groupOverviewRaw, CONTENT_BLOCK_NAMES.groupNegatives)
+        : null;
+      const includeSegDuration =
+        (config as { video_include_seg_duration?: boolean } | null)?.video_include_seg_duration === true;
 
       const group: ContentTreeGroup = {
         sceneId,
@@ -1810,6 +1868,9 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
         shortTitle: groupShortTitle,
         directoryRelPath: toPosix(path.join(CONTENT_ROOT_DIRECTORY, sceneDirectory, groupDirectory)),
         overviewRelPath: groupOverviewRelPath,
+        ...(groupSharedPromptBefore ? { sharedPromptBefore: groupSharedPromptBefore } : {}),
+        ...(groupSharedPromptAfter ? { sharedPromptAfter: groupSharedPromptAfter } : {}),
+        ...(groupSharedNegatives ? { sharedNegatives: groupSharedNegatives } : {}),
         shots: []
       };
 
@@ -1845,7 +1906,11 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
           const singleContent = await fs.readFile(path.join(shotDirAbs, singleShotFileName), "utf8");
           const parsed = parseSingleFileShot(singleRelPath, singleContent, shotId);
           const storyboardDocuments = parsed.storyboards.map((sb) => sb.document);
-          const assembly = assembleShotVideoPrompt(parsed.document, storyboardDocuments);
+          const assembly = assembleShotVideoPrompt(parsed.document, storyboardDocuments, {
+            groupPromptBefore: groupSharedPromptBefore,
+            groupPromptAfter: groupSharedPromptAfter,
+            includeSegDuration
+          });
           const shotIssues: VerificationIssue[] = [
             ...parsed.document.issues,
             ...assembly.issues,
@@ -1866,6 +1931,9 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
             relPath: singleRelPath,
             document: parsed.document,
             storyboards: parsed.storyboards,
+            ...(groupSharedPromptBefore ? { groupSharedPromptBefore } : {}),
+            ...(groupSharedPromptAfter ? { groupSharedPromptAfter } : {}),
+            ...(groupSharedNegatives ? { groupSharedNegatives } : {}),
             assembly,
             issues: shotIssues
           };
@@ -1918,7 +1986,11 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
         storyboards.sort((left, right) => left.document.storyboardNumber - right.document.storyboardNumber);
         const storyboardDocuments = storyboards.map((storyboard) => storyboard.document);
 
-        const assembly = assembleShotVideoPrompt(shotDocument, storyboardDocuments);
+        const assembly = assembleShotVideoPrompt(shotDocument, storyboardDocuments, {
+          groupPromptBefore: groupSharedPromptBefore,
+          groupPromptAfter: groupSharedPromptAfter,
+          includeSegDuration
+        });
         const shotIssues: VerificationIssue[] = [
           ...shotDocument.issues,
           ...assembly.issues,
@@ -1939,6 +2011,9 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
           relPath: shotFileRelPath,
           document: shotDocument,
           storyboards,
+          ...(groupSharedPromptBefore ? { groupSharedPromptBefore } : {}),
+          ...(groupSharedPromptAfter ? { groupSharedPromptAfter } : {}),
+          ...(groupSharedNegatives ? { groupSharedNegatives } : {}),
           assembly,
           issues: shotIssues
         };
@@ -1966,7 +2041,11 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
           const singleContent = await fs.readFile(path.join(groupDirAbs, markdownFile), "utf8");
           const parsed = parseSingleFileShot(singleRelPath, singleContent, singleShotId);
           const storyboardDocuments = parsed.storyboards.map((sb) => sb.document);
-          const assembly = assembleShotVideoPrompt(parsed.document, storyboardDocuments);
+          const assembly = assembleShotVideoPrompt(parsed.document, storyboardDocuments, {
+            groupPromptBefore: groupSharedPromptBefore,
+            groupPromptAfter: groupSharedPromptAfter,
+            includeSegDuration
+          });
           const shotIssues: VerificationIssue[] = [
             ...parsed.document.issues,
             ...assembly.issues,
@@ -1987,6 +2066,9 @@ export async function buildContentTree(projectRoot: string): Promise<ContentTree
             relPath: singleRelPath,
             document: parsed.document,
             storyboards: parsed.storyboards,
+            ...(groupSharedPromptBefore ? { groupSharedPromptBefore } : {}),
+            ...(groupSharedPromptAfter ? { groupSharedPromptAfter } : {}),
+            ...(groupSharedNegatives ? { groupSharedNegatives } : {}),
             assembly,
             issues: shotIssues
           };

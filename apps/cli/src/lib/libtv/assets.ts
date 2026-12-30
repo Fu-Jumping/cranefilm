@@ -141,6 +141,7 @@ export async function resolveLibtvImageModel(projectRoot: string): Promise<strin
 export async function resolveLibtvVideoModel(projectRoot: string): Promise<string | undefined> {
   const { config } = await readProjectConfig(projectRoot);
   if (config?.libtv?.video_model) return resolveLegacyVideoModelKey(config.libtv.video_model);
+  if (config?.platforms?.video?.model) return resolveLegacyVideoModelKey(config.platforms.video.model);
   const platform = config?.platforms.video.default;
   return platform ? (DEFAULT_VIDEO_MODEL_MAP[platform] ?? DEFAULT_LIBTV_VIDEO_MODEL) : undefined;
 }
@@ -655,6 +656,19 @@ export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef
       typeof videoOverride?.model === "string" && videoOverride.model.trim()
         ? resolveLegacyVideoModelKey(videoOverride.model.trim())
         : defaultModelKey;
+    const baseVideoParams = isPlainRecord(videoOverride?.params) ? { ...videoOverride!.params } : isPlainRecord(videoSettings) ? { ...videoSettings } : undefined;
+    const rawExplicitModeType =
+      typeof videoOverride?.modeType === "string" && videoOverride.modeType.trim()
+        ? videoOverride.modeType.trim()
+        : typeof baseVideoParams?.modeType === "string" && baseVideoParams.modeType.trim()
+          ? baseVideoParams.modeType.trim()
+          : undefined;
+    const normalizedModeType =
+      rawExplicitModeType === "first_last_frame" ? "frames2video" : rawExplicitModeType;
+    const mergedVideoParams =
+      normalizedModeType !== undefined
+        ? { ...(baseVideoParams ?? {}), modeType: normalizedModeType }
+        : baseVideoParams;
     refs.push({
       groupId: shot.groupId,
       shotId: shot.shotId,
@@ -665,7 +679,7 @@ export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef
       ...(localKeyframes.length > 0 ? { localKeyframes } : {}),
       modelKey,
       orderTokens,
-      params: isPlainRecord(videoOverride?.params) ? videoOverride.params : videoSettings,
+      params: mergedVideoParams,
       status: "planned"
     });
   }

@@ -23,8 +23,9 @@ import {
   type ShotGraph,
   type ShotGraphFile
 } from "./shot-graph.js";
+import { readDreaminaBindingsReadOnly } from "./dreamina-bindings.js";
 import { buildLibTvPlan } from "./libtv/assets.js";
-import { readState } from "./libtv/project-binding.js";
+import { findBestAnchorByToken, readState } from "./libtv/project-binding.js";
 
 export interface ImpactFileHit {
   /** Project-relative POSIX path. */
@@ -637,18 +638,21 @@ export async function analyzeImageNodeImpact(projectRoot: string, imageNode: str
       reviewPaths.add(candidate.sourcePath);
     }
   } else {
-    const anchor = state?.anchors.find((item) =>
+    const matchedAnchors = (state?.anchors ?? []).filter((item) =>
       item.nodeId === imageNode ||
       item.finalNodeId === imageNode ||
       item.refineRounds?.some((round) => round.refineNodeId === imageNode)
     );
-    if (anchor) {
+    const uniqueTokens = [...new Set(matchedAnchors.map((item) => item.token))];
+    for (const token of uniqueTokens) {
+      const anchor = findBestAnchorByToken(state?.anchors ?? [], token);
+      if (!anchor) continue;
       matchedNode = true;
-      for (const keyframe of plan.keyframes.filter((candidate) => candidate.referenceTokens.includes(anchor.token))) {
-        reviewPaths.add(keyframe.sourcePath);
-        affectedShots.add(keyframe.shotId);
+      for (const kf of plan.keyframes.filter((candidate) => candidate.referenceTokens.includes(anchor.token))) {
+        reviewPaths.add(kf.sourcePath);
+        affectedShots.add(kf.shotId);
         const video = plan.videos.find((candidate) =>
-          candidate.groupId === keyframe.groupId && candidate.shotId === keyframe.shotId
+          candidate.groupId === kf.groupId && candidate.shotId === kf.shotId
         );
         if (video) {
           reviewPaths.add(video.sourcePath);
@@ -661,15 +665,54 @@ export async function analyzeImageNodeImpact(projectRoot: string, imageNode: str
     }
   }
 
+  let matchedDreamina = false;
+  const dreaminaRead = await readDreaminaBindingsReadOnly(projectRoot);
+  if (dreaminaRead.ok && dreaminaRead.bindings) {
+    const dreaminaHit = Object.values(dreaminaRead.bindings.references).find(
+      (entry) => entry.nodeId === imageNode || entry.resourceId === imageNode
+    );
+    if (dreaminaHit) {
+      matchedDreamina = true;
+      matchedNode = true;
+      if (dreaminaHit.relativePath) {
+        const stem = path.posix.basename(dreaminaHit.relativePath, path.posix.extname(dreaminaHit.relativePath));
+        const normalizedBase = stem.replace(/_v\d{1,4}_c\d{1,3}$/iu, "");
+        const matchedAnchorByPath = plan.anchors.find(
+          (anchor) => anchor.localPath && path.relative(projectRoot, anchor.localPath).replace(/\\/gu, "/") === dreaminaHit.relativePath
+        );
+        if (matchedAnchorByPath) {
+          for (const kf of plan.keyframes.filter((candidate) => candidate.referenceTokens.includes(matchedAnchorByPath.token))) {
+            reviewPaths.add(kf.sourcePath);
+            affectedShots.add(kf.shotId);
+          }
+          for (const video of plan.videos.filter((candidate) => candidate.referenceTokens.includes(matchedAnchorByPath.token))) {
+            reviewPaths.add(video.sourcePath);
+            affectedShots.add(video.shotId);
+          }
+        } else if (normalizedBase) {
+          const textImpact = await analyzeImpact(projectRoot, normalizedBase);
+          for (const hit of [...textImpact.matches, ...textImpact.reviewCandidates]) {
+            if (hit.step >= 3) {
+              reviewPaths.add(hit.relPath);
+              if (hit.shotId) affectedShots.add(hit.shotId);
+            }
+          }
+        }
+      }
+    }
+  }
+
   const notes = [
-    `已按 LibTV 图片节点 ${imageNode} 定位影响面。`,
-    "`reviewCandidates` 是会受该首版/精修图影响的 Step 4/5 源文件，需人工复核。",
+    matchedDreamina && !state
+      ? `已按即梦画布图片节点 ${imageNode} 定位影响面。`
+      : `已按 LibTV / 即梦图片节点 ${imageNode} 定位影响面。`,
+    "`reviewCandidates` 是会受该首版/精修图影响的 Step 3/4/5 源文件，需人工复核。",
     "这是执行层节点关联辅助，不代替语义影响分析。"
   ];
-  if (!state) {
-    notes.push("告警：项目尚未生成 .libtv/state.json，无法确认该图片节点的下游影响，请勿误判为无影响。");
+  if (!state && !matchedDreamina) {
+    notes.push("告警：项目尚未生成 .libtv/state.json，且即梦绑定中未命中该节点，无法确认下游影响，请勿误判为无影响。");
   } else if (!matchedNode) {
-    notes.push(`告警：未在 .libtv/state.json 中找到图片节点 ${imageNode}，请核对节点编号是否拼写正确，切勿误判为无下游影响。`);
+    notes.push(`告警：未在 .libtv/state.json 或 .cranefilm/dreamina-bindings.json 中找到图片节点 ${imageNode}，请核对节点编号是否拼写正确，切勿误判为无下游影响。`);
   }
 
   const [contentTree, graph] = await Promise.all([

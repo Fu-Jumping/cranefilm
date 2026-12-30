@@ -11,7 +11,7 @@ import type { EdlEntry } from "./types.js";
  * ------------------------------------------------------------------ */
 
 const EDL_MARKER_PATTERN =
-  /剪映|后期剪辑|后期叠加|后期[^，。；;\n]{0,12}(?:添加|完成|制作|处理|软件|切黑|拼贴)|黑场渐亮|黑场[^。；;\n]{0,18}(?:渐亮|亮起)|渐亮过渡|叠化|日期字幕|日期小字|素白[^，。；;\n]{0,8}(?:字样|小字)|切黑|片名|拼贴|(?:剪映|后期|剪辑|成片)[^，。；;\n]{0,12}复用|复用(?!\s*(?:本段|本镜|上一镜|前序)?\s*关键帧)[^，。；;\n]{0,12}(?:片段|视频(?!模型)|成片|镜头)|不让[^，。；;\n]{0,8}模型(?:重复)?生成|模型(?:绝)?不(?:重复)?生成/u;
+  /剪映|后期剪辑|后期叠加|后期[^，。；;\n]{0,12}(?:添加|完成|制作|处理|软件|切黑|拼贴)|黑场渐亮|黑场[^。；;\n]{0,18}(?:渐亮|亮起|淡入)|渐亮过渡|淡入淡出|淡出|叠化|日期字幕|日期小字|章节标题|字卡|角标|(?<!无)背景音乐|(?<!无)\bBGM\b|(?<!无)配乐|静图微推|素白[^，。；;\n]{0,8}(?:字样|小字)|切黑|片名|拼贴|(?:剪映|后期|剪辑|成片)[^，。；;\n]{0,12}复用|复用(?!\s*(?:本段|本镜|上一镜|前序)?\s*关键帧)[^，。；;\n]{0,12}(?:片段|视频(?!模型)|成片|镜头)|不让[^，。；;\n]{0,8}模型(?:重复)?生成|模型(?:绝)?不(?:重复)?生成/iu;
 
 const SHOT_REF_PATTERN = /镜头[-_ ]?(\d{1,4})([a-z])?/iu;
 
@@ -52,10 +52,10 @@ function classifyEdlCategory(text: string): EdlEntry["category"] {
   ) {
     return "片段拼贴复用";
   }
-  if (/黑场|黑场[^。；;\n]{0,18}(?:渐亮|亮起)|渐亮过渡|切黑/u.test(clean)) {
+  if (/黑场|黑场[^。；;\n]{0,18}(?:渐亮|亮起|淡入)|渐亮过渡|淡入淡出|淡出|切黑/u.test(clean)) {
     return "黑场/渐亮/切黑";
   }
-  if (/日期字幕|日期小字|(?:素白[^，。；;\n]{0,8}|[“「][^”」]{1,12}[”」]\s*)(?:字样|小字)|片名|字幕/u.test(clean)) {
+  if (/日期字幕|日期小字|章节标题|字卡|角标|(?:素白[^，。；;\n]{0,8}|[“「][^”」]{1,12}[”」]\s*)(?:字样|小字)|片名|(?<!无)字幕/u.test(clean)) {
     return "日期/字幕/片名";
   }
   if (/叠化|转场/u.test(clean)) {
@@ -68,10 +68,11 @@ function extractEditorialTopics(text: string): Set<string> {
   const clean = stripLinksAndFileNamesForMatch(text);
   const topics = new Set<string>();
   if (/叠化/u.test(clean)) topics.add("dissolve");
-  if (/黑场|黑场[^。；;\n]{0,18}(?:渐亮|亮起)|渐亮过渡|切黑/u.test(clean)) topics.add("fade_black");
-  if (/日期字幕|日期小字|(?:素白[^，。；;\n]{0,8}|[“「][^”」]{1,12}[”」]\s*)(?:字样|小字)|片名|字幕/u.test(clean)) {
+  if (/黑场|黑场[^。；;\n]{0,18}(?:渐亮|亮起|淡入)|渐亮过渡|淡入淡出|淡出|切黑/u.test(clean)) topics.add("fade_black");
+  if (/日期字幕|日期小字|章节标题|字卡|角标|(?:素白[^，。；;\n]{0,8}|[“「][^”」]{1,12}[”」]\s*)(?:字样|小字)|片名|(?<!无)字幕/u.test(clean)) {
     topics.add("subtitle");
   }
+  if (/(?<!无)背景音乐|(?<!无)\bBGM\b|(?<!无)配乐/iu.test(clean)) topics.add("bgm");
   if (/拼贴|回头|复用/u.test(clean)) topics.add("splice");
   if (/转场/u.test(clean)) topics.add("transition");
   return topics;
@@ -400,8 +401,9 @@ export async function extractEdlEntries(projectRoot: string, tree: ContentTree):
 
         const ownShot = shotByRelPath.get(target.relPath);
         const refShotId = ownShot ? null : findReferencedShotId(description);
-        const resolvedShot = ownShot ?? (refShotId ? shotById.get(refShotId) : target.ownerShot);
-        const shotId = resolvedShot?.shotId ?? refShotId ?? "—";
+        const isOverviewTarget = target.kind === "scene-overview" || target.kind === "group-overview";
+        const resolvedShot = ownShot ?? (refShotId ? shotById.get(refShotId) : isOverviewTarget ? undefined : target.ownerShot);
+        const shotId = resolvedShot?.shotId ?? refShotId ?? (isOverviewTarget ? "全局" : "—");
         const sceneId = resolvedShot?.sceneId ?? target.sceneId;
         const watchOrder = resolvedShot
           ? (resolvedShot.document.watchOrder ?? resolvedShot.document.shotNumber)

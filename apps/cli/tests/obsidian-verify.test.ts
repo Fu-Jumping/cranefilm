@@ -612,4 +612,26 @@ describe("verifyObsidianVault", () => {
     // Missing .BASE view anchor on uppercase .BASE file MUST be reported broken
     expect(linkIssues.some((issue) => issue.path === "04_个人笔记/Caller.MD" && issue.message.includes("MissingView"))).toBe(true);
   });
+
+  test("allows absent 01_概念策划 and 04_关键帧生成 when image=none and keyframe_mode=skip", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-obsidian-optional-dirs-"));
+    tempRoots.push(root);
+    const projectRoot = path.join(root, "project");
+    const outRoot = path.join(root, "vault");
+    await fs.copy(officialExampleRoot(), projectRoot, {
+      filter: (src) => !src.includes(`${path.sep}_views`) && !src.includes(`${path.sep}.cranefilm`)
+    });
+    await fs.remove(path.join(projectRoot, "01_概念策划"));
+    await fs.remove(path.join(projectRoot, "04_关键帧生成"));
+    const cfgPath = path.join(projectRoot, "project.config.yaml");
+    const rawCfg = await fs.readFile(cfgPath, "utf8");
+    const updatedCfg = rawCfg
+      .replace("default: gpt-image-2", "default: none")
+      .replace("enhanced_flow:", "keyframe_mode: skip\n  enhanced_flow:");
+    await fs.writeFile(cfgPath, updatedCfg, "utf8");
+    await cloneExportedVault("official-external", outRoot);
+
+    const result = await verifyObsidianVault({ projectRoot, vaultRoot: outRoot });
+    expect(result.issues.filter((issue) => issue.code === "invalid-export-project")).toEqual([]);
+  });
 });

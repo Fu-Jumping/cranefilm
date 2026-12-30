@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, test } from "vitest";
 
+import { assembleContentTree } from "../src/lib/content-assemble.js";
 import { createProject } from "../src/lib/init.js";
 import { exportObsidianVault } from "../src/lib/obsidian/export.js";
 import { REVISION_ANNOTATION_REL_PATH } from "../src/lib/review-queue.js";
@@ -2110,5 +2111,245 @@ test("accepts a custom pack name in project.config.yaml", async () => {
     expect(missingRefRes.issues).toEqual(
       expect.arrayContaining([expect.objectContaining({ code: "missing-step4-reference-asset" })])
     );
+  });
+
+  test("F1: deleting required @asset from storyboard keyframe prompt never bypasses Step 4 check (single, multi, single-file)", async () => {
+    const createMjBase = async (name: string) => {
+      const targetRoot = await fs.mkdtemp(path.join(os.tmpdir(), `avw-f1-${name}-`));
+      tempRoots.push(targetRoot);
+      const projectRoot = await createProject({
+        targetRoot,
+        projectName: name,
+        pack: "official-ai-video",
+        ide: "codex",
+        imagePlatform: "midjourney",
+        videoPlatform: "seedance",
+        aspectRatio: "21:9"
+      });
+      await fs.outputFile(
+        path.join(projectRoot, "02_世界设定/角色/芬里尔巨狼/00_芬里尔巨狼.md"),
+        "# 芬里尔巨狼\n\n- ID：chr-100000000000000000000001\n- 主角色：是\n- 三视图引用：@芬里尔巨狼三视图\n",
+        "utf8"
+      );
+      await fs.outputFile(
+        path.join(projectRoot, "02_世界设定/场景/极寒冰岩荒原/00_极寒冰岩荒原.md"),
+        "# 极寒冰岩荒原\n\n- ID：scn-200000000000000000000001\n- 需要场景图：是\n- 场景图引用：@极寒冰岩荒原场景图\n",
+        "utf8"
+      );
+      await fs.outputFile(
+        path.join(projectRoot, "02_世界设定/场景/石桥/00_石桥.md"),
+        "# 石桥\n\n- ID：scn-200000000000000000000002\n- 需要场景图：是\n- 场景图引用：@石桥场景图\n",
+        "utf8"
+      );
+      await fs.outputFile(
+        path.join(projectRoot, "02_世界设定/场景/茶馆/00_茶馆.md"),
+        "# 茶馆\n\n- ID：scn-200000000000000000000003\n- 需要场景图：是\n- 场景图引用：@茶馆场景图\n",
+        "utf8"
+      );
+      return projectRoot;
+    };
+
+    // Case 1: single-storyboard directory shot (Midjourney)
+    const p1 = await createMjBase("f1-single-dir");
+    const shot1Dir = path.join(p1, "03_分镜与镜头/场-001/镜头组-001/镜头-001");
+    await fs.outputFile(path.join(p1, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.outputFile(path.join(p1, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.outputFile(
+      path.join(shot1Dir, "00_镜头-001.md"),
+      [
+        "# 镜头-001：芬里尔",
+        "- 观看顺序：1",
+        "- 目标时长：8 秒",
+        "<!-- avw:manual:start name=视频提示词前段 -->",
+        "参考 @芬里尔巨狼三视图、@极寒冰岩荒原场景图。",
+        "<!-- avw:manual:end name=视频提示词前段 -->",
+        "<!-- avw:manual:start name=整镜介绍 -->",
+        "巨狼伏卧荒原。",
+        "<!-- avw:manual:end name=整镜介绍 -->",
+        "<!-- avw:auto:start name=镜头段拼装 -->",
+        "<!-- avw:auto:end name=镜头段拼装 -->",
+        "<!-- avw:manual:start name=视频提示词后段 -->",
+        "无配乐、无字幕。",
+        "<!-- avw:manual:end name=视频提示词后段 -->"
+      ].join("\n"),
+      "utf8"
+    );
+    const sb1Path = path.join(shot1Dir, "分镜-01.md");
+    const sb1Valid = [
+      "# 分镜-01：芬里尔",
+      "## 一、本段正文（画面与动作）",
+      "- **画面与动作**：巨狼伏于冰岩之上。",
+      "## 二、关键帧",
+      "#### 关键帧 01",
+      "- 对应分镜：分镜 1",
+      "- 关键时刻：对峙瞬间",
+      "```text",
+      "在 @极寒冰岩荒原场景图 中，@芬里尔巨狼三视图 低伏于冰岩。",
+      "```",
+      "```text",
+      "Colossal grey wolf resting on icy basalt cliffs in heavy fog, photorealistic film still --ar 21:9 --style raw --v 8.2",
+      "```",
+      "## 三、视频提示词片段",
+      "```text",
+      "镜头1：参考 @芬里尔巨狼三视图，微风拂雪，无配乐、无字幕。",
+      "```",
+      "## 五、对应剧本、必要设定与前后衔接",
+      "- 必要设定：[@芬里尔巨狼](ref:chr-100000000000000000000001)、[@极寒冰岩荒原](ref:scn-200000000000000000000001)"
+    ].join("\n");
+    await fs.outputFile(sb1Path, sb1Valid, "utf8");
+    await assembleContentTree(p1, { force: true, skipBackup: true });
+
+    const p1Ok = await verifyProject({ projectRoot: p1, ide: "codex", pack: "official-ai-video", step: 4 });
+    expect(p1Ok.issues.filter((i) => i.code === "missing-step4-reference-asset")).toEqual([]);
+
+    await fs.writeFile(sb1Path, sb1Valid.replace("在 @极寒冰岩荒原场景图 中，", "在荒原中，"), "utf8");
+    await assembleContentTree(p1, { force: true, skipBackup: true });
+    const p1Missing = await verifyProject({ projectRoot: p1, ide: "codex", pack: "official-ai-video", step: 4 });
+    expect(p1Missing.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: "missing-step4-reference-asset",
+          message: expect.stringContaining("@极寒冰岩荒原场景图")
+        })
+      ])
+    );
+
+    // Case 2: multi-storyboard directory shot keeps per-segment scoping while catching keyframe deletion
+    const p2 = await createMjBase("f1-multi-dir");
+    const shot2Dir = path.join(p2, "03_分镜与镜头/场-001/镜头组-001/镜头-001");
+    await fs.outputFile(path.join(p2, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.outputFile(path.join(p2, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.outputFile(
+      path.join(shot2Dir, "00_镜头-001.md"),
+      [
+        "# 镜头-001：过桥入茶馆",
+        "- 观看顺序：1",
+        "- 目标时长：12 秒",
+        "<!-- avw:manual:start name=视频提示词前段 -->",
+        "参考 @石桥场景图、@茶馆场景图。",
+        "<!-- avw:manual:end name=视频提示词前段 -->",
+        "<!-- avw:auto:start name=镜头段拼装 -->",
+        "<!-- avw:auto:end name=镜头段拼装 -->",
+        "<!-- avw:manual:start name=视频提示词后段 -->",
+        "无配乐、无字幕。",
+        "<!-- avw:manual:end name=视频提示词后段 -->"
+      ].join("\n"),
+      "utf8"
+    );
+    const p2Sb1Path = path.join(shot2Dir, "分镜-01.md");
+    const p2Sb1Valid = [
+      "# 分镜-01：石桥",
+      "## 一、本段正文（画面与动作）",
+      "- **画面与动作**：沿 @石桥场景图 缓步走过。",
+      "## 二、关键帧",
+      "#### 关键帧 01",
+      "- 对应分镜：分镜 1",
+      "- 关键时刻：桥顶回望",
+      "```text",
+      "参考 @石桥场景图，清晨石桥薄雾。",
+      "```",
+      "```text",
+      "Misty stone bridge at dawn, photorealistic film still --ar 21:9 --style raw --v 8.2",
+      "```",
+      "## 三、视频提示词片段",
+      "```text",
+      "镜头1：远景走过 @石桥场景图。",
+      "```"
+    ].join("\n");
+    await fs.outputFile(p2Sb1Path, p2Sb1Valid, "utf8");
+    await fs.outputFile(
+      path.join(shot2Dir, "分镜-02.md"),
+      [
+        "# 分镜-02：茶馆",
+        "## 一、本段正文（画面与动作）",
+        "- **画面与动作**：步入 @茶馆场景图 暖光木门。",
+        "## 二、关键帧",
+        "#### 关键帧 02",
+        "- 对应分镜：分镜 2",
+        "- 关键时刻：推门瞬间",
+        "```text",
+        "参考 @茶馆场景图，暖光木门热茶。",
+        "```",
+        "```text",
+        "Warm wooden teahouse doorway, photorealistic film still --ar 21:9 --style raw --v 8.2",
+        "```",
+        "## 三、视频提示词片段",
+        "```text",
+        "镜头2：中景步入 @茶馆场景图，无配乐、无字幕。",
+        "```"
+      ].join("\n"),
+      "utf8"
+    );
+    await assembleContentTree(p2, { force: true, skipBackup: true });
+    const p2Ok = await verifyProject({ projectRoot: p2, ide: "codex", pack: "official-ai-video", step: 4 });
+    expect(p2Ok.issues.filter((i) => i.code === "missing-step4-reference-asset")).toEqual([]);
+
+    await fs.writeFile(p2Sb1Path, p2Sb1Valid.replace("参考 @石桥场景图，清晨石桥薄雾。", "清晨石桥薄雾。"), "utf8");
+    await assembleContentTree(p2, { force: true, skipBackup: true });
+    const p2Missing = await verifyProject({ projectRoot: p2, ide: "codex", pack: "official-ai-video", step: 4 });
+    const p2MissingAssets = p2Missing.issues.filter((i) => i.code === "missing-step4-reference-asset");
+    expect(p2MissingAssets).toHaveLength(1);
+    expect(p2MissingAssets[0]!.message).toContain("@石桥场景图");
+
+    // Case 3: single-file multi-segment shot catches keyframe deletion while keeping segment scoping
+    const p3 = await createMjBase("f1-single-file");
+    const p3ConfigPath = path.join(p3, "project.config.yaml");
+    await fs.writeFile(
+      p3ConfigPath,
+      (await fs.readFile(p3ConfigPath, "utf8")).replace(
+        "  enhanced_flow:\n    enabled: true",
+        "  enhanced_flow:\n    enabled: true\n  single_file_shot: true"
+      ),
+      "utf8"
+    );
+    await fs.outputFile(path.join(p3, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.outputFile(path.join(p3, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    const singleShotPath = path.join(p3, "03_分镜与镜头/场-001/镜头组-001/镜头-001.md");
+    const singleShotValid = [
+      "# 镜头 001：过桥进茶馆",
+      "- 观看顺序：1",
+      "- 目标时长：12 秒",
+      "### 分镜 1：石桥独行",
+      "- **画面与动作**：沿 @石桥场景图 缓步走过。",
+      "#### 关键帧 01",
+      "- 对应分镜：分镜 1",
+      "- 关键时刻：桥顶回望",
+      "```text",
+      "参考 @石桥场景图，清晨石桥薄雾。",
+      "```",
+      "```text",
+      "Misty stone bridge at dawn, photorealistic film still --ar 21:9 --style raw --v 8.2",
+      "```",
+      "**视频提示词片段**：",
+      "```text",
+      "镜头1：远景走过 @石桥场景图。",
+      "```",
+      "### 分镜 2：推门入茶馆",
+      "- **画面与动作**：步入 @茶馆场景图 暖光木门。",
+      "#### 关键帧 02",
+      "- 对应分镜：分镜 2",
+      "- 关键时刻：推门瞬间",
+      "```text",
+      "参考 @茶馆场景图，暖光木门热茶。",
+      "```",
+      "```text",
+      "Warm wooden teahouse doorway, photorealistic film still --ar 21:9 --style raw --v 8.2",
+      "```",
+      "**视频提示词片段**：",
+      "```text",
+      "镜头2：中景步入 @茶馆场景图，无配乐、无字幕。",
+      "```"
+    ].join("\n");
+    await fs.outputFile(singleShotPath, singleShotValid, "utf8");
+    await assembleContentTree(p3, { force: true, skipBackup: true });
+    const p3Ok = await verifyProject({ projectRoot: p3, ide: "codex", pack: "official-ai-video", step: 4 });
+    expect(p3Ok.issues.filter((i) => i.code === "missing-step4-reference-asset")).toEqual([]);
+
+    await fs.writeFile(singleShotPath, singleShotValid.replace("参考 @石桥场景图，清晨石桥薄雾。", "清晨石桥薄雾。"), "utf8");
+    await assembleContentTree(p3, { force: true, skipBackup: true });
+    const p3Missing = await verifyProject({ projectRoot: p3, ide: "codex", pack: "official-ai-video", step: 4 });
+    const p3MissingAssets = p3Missing.issues.filter((i) => i.code === "missing-step4-reference-asset");
+    expect(p3MissingAssets).toHaveLength(1);
+    expect(p3MissingAssets[0]!.message).toContain("@石桥场景图");
   });
 });

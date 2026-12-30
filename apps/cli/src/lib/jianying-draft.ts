@@ -7,10 +7,11 @@ import path from "node:path";
 
 import { assertNonSymlinkDirectoryIfExists, assertNoSymlinkInsideRoot } from "./fs-utils.js";
 
-import { mp4VideoTrackSize } from "./media-duration.js";
+import { mediaDurationSeconds, mp4VideoTrackSize } from "./media-duration.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
 import { candidateMediaDirectory, listMediaRecords, mediaIdentityCanonicalKey, mediaOutputDirectory, resolveMediaFilePath, videoPurpose, type MediaRecord } from "./media-records.js";
 import { validateSafeDirectoryName } from "./name-validation.js";
+import { readProjectConfig } from "./project-config.js";
 import { checkRoughCutPlan, type RoughCutRow } from "./roughcut.js";
 import type { VerificationIssue } from "./types.js";
 
@@ -180,10 +181,57 @@ export async function draftsRootFromIndex(indexFilePath: string): Promise<string
   return null;
 }
 
+const KNOWN_ASPECT_CANVAS: Record<string, { width: number; height: number }> = {
+  "16:9": { width: 1920, height: 1080 },
+  "9:16": { width: 1080, height: 1920 },
+  "21:9": { width: 2560, height: 1080 },
+  "1:1": { width: 1080, height: 1080 },
+  "4:3": { width: 1440, height: 1080 },
+  "3:4": { width: 1080, height: 1440 }
+};
+
+const SUPPORTED_BGM_EXTENSIONS = new Set([".mp3", ".wav", ".m4a", ".aac", ".flac"]);
+
+/** 按项目 aspect_ratio 推导剪映草稿默认画布尺寸（偶数像素，短边 1080 或长边上限 2560）。 */
+export function aspectRatioToCanvasSize(aspectRatio?: string): { width: number; height: number } {
+  const normalized = aspectRatio?.trim() ?? "";
+  if (normalized in KNOWN_ASPECT_CANVAS) {
+    return KNOWN_ASPECT_CANVAS[normalized]!;
+  }
+  const match = normalized.match(/^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/u);
+  if (!match) return { width: 1920, height: 1080 };
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return { width: 1920, height: 1080 };
+  }
+  const roundEven = (val: number): number => Math.max(2, Math.round(val / 2) * 2);
+  let width: number;
+  let height: number;
+  if (w >= h) {
+    height = 1080;
+    width = (1080 * w) / h;
+    if (width > 2560) {
+      width = 2560;
+      height = (2560 * h) / w;
+    }
+  } else {
+    width = 1080;
+    height = (1080 * h) / w;
+    if (height > 2560) {
+      height = 2560;
+      width = (2560 * w) / h;
+    }
+  }
+  return { width: roundEven(width), height: roundEven(height) };
+}
+
 export interface DraftSegment {
   row: RoughCutRow;
   /** 项目内素材绝对路径。 */
   sourceAbsolutePath: string;
+  /** 草稿内自包含副本路径（生成落盘时填充，避免移动项目后脱机）。 */
+  draftMediaPath?: string;
   durationMicros: number;
   targetStartMicros: number;
   videoSize: { width: number; height: number } | undefined;
@@ -196,6 +244,11 @@ export interface DraftPlan {
   skipped: { shotKey: string; reason: string }[];
   totalDurationMicros: number;
   issues: VerificationIssue[];
+}
+
+export interface BuildDraftPlanOptions {
+  /** 为 true 时，缺素材镜头在时间线上保留等长黑场空位而不折叠。 */
+  keepMissingGaps?: boolean;
 }
 
 export interface GenerateDraftOptions {
@@ -211,6 +264,9 @@ export interface GenerateDraftOptions {
   draftName?: string;
   canvasWidth?: number;
   canvasHeight?: number;
+  keepMissingGaps?: boolean;
+  bgmPath?: string;
+  chapterTitles?: boolean;
 }
 
 export interface DraftResult {
@@ -233,7 +289,12 @@ function toPosix(p: string): string {
 }
 
 /** 计划阶段：从顺序表挑出可生成的段（已审可用/未审试用、文件在、时长可探）。 */
-export async function buildDraftPlan(projectRoot: string, draftName?: string): Promise<DraftPlan> {
+export async function buildDraftPlan(
+  projectRoot: string,
+  draftName?: string,
+  options: BuildDraftPlanOptions = {}
+): Promise<DraftPlan> {
+  const keepMissingGaps = options.keepMissingGaps === true;
   const issues: VerificationIssue[] = [];
   const checked = await checkRoughCutPlan(projectRoot);
   const blocking = checked.issues.filter((issue) => issue.code !== "roughcut-missing-material");
@@ -252,7 +313,10 @@ export async function buildDraftPlan(projectRoot: string, draftName?: string): P
   let cursorMicros = 0;
   for (const row of checked.rows) {
     if (row.videoFile === null) {
-      skipped.push({ shotKey: row.shotKey, reason: "缺素材（顺序表已标占位）" });
+      skipped.push({ shotKey: row.shotKey, reason: keepMissingGaps ? "缺素材（已保留黑场空位）" : "缺素材（顺序表已标占位）" });
+      if (keepMissingGaps) {
+        cursorMicros += Math.round((row.plannedDurationSeconds ?? 5) * 1_000_000);
+      }
       continue;
     }
     // 先校验项目内物理文件是否存在，再判断时长探测，避免缺文件误报为「容器缺 moov/mvhd」；
@@ -330,23 +394,35 @@ interface BuildJsonContext {
   draftName: string;
   totalDurationMicros: number;
   materialsSizeBytes: number;
+  bgm?: { fileName: string; path: string; durationMicros?: number };
+  chapterTitles?: boolean;
+}
+
+function chapterTitleTextFromShotKey(shotKey: string): string {
+  const parts = shotKey.split("/");
+  const last = parts[parts.length - 1] ?? shotKey;
+  return last.replace(/^镜头[-_ ]?\d+[a-z]?[_-]?/iu, "").trim() || last;
 }
 
 export function buildDraftJson(plan: DraftPlan, ctx: BuildJsonContext): { content: Record<string, unknown>; meta: Record<string, unknown>; project: Record<string, unknown> } {
   const videoMaterials: Record<string, unknown>[] = [];
+  const audioMaterials: Record<string, unknown>[] = [];
+  const textMaterials: Record<string, unknown>[] = [];
   const speeds: Record<string, unknown>[] = [];
   const canvases: Record<string, unknown>[] = [];
   const soundChannelMappings: Record<string, unknown>[] = [];
   const segments: Record<string, unknown>[] = [];
+  const textSegments: Record<string, unknown>[] = [];
   const metaMaterials: Record<string, unknown>[] = [];
 
   for (const segment of plan.segments) {
     const materialId = uuidUpper();
     const fileName = segment.row.videoFile!;
+    const effectiveMediaPath = toPosix(segment.draftMediaPath ?? segment.sourceAbsolutePath);
     const video: Record<string, unknown> = {
       type: "video",
       id: materialId,
-      path: toPosix(segment.sourceAbsolutePath),
+      path: effectiveMediaPath,
       material_name: fileName,
       duration: segment.durationMicros,
       crop: {
@@ -403,13 +479,76 @@ export function buildDraftJson(plan: DraftPlan, ctx: BuildJsonContext): { conten
     });
     metaMaterials.push({
       ai_group_type: "", create_time: -1, duration: segment.durationMicros, enter_from: 0,
-      extra_info: fileName, file_Path: toPosix(segment.sourceAbsolutePath),
+      extra_info: fileName, file_Path: effectiveMediaPath,
       height: segment.videoSize?.height ?? 0, id: uuidUpper(),
       import_time: -1, import_time_ms: -1, item_source: 1,
       material_color_tag: "", md5: "", metetype: "none",
       roughcut_time_range: { duration: -1, start: -1 },
       sub_time_range: { duration: -1, start: -1 }, type: 0,
       width: segment.videoSize?.width ?? 0
+    });
+    if (ctx.chapterTitles === true) {
+      const textId = uuidUpper();
+      const titleText = chapterTitleTextFromShotKey(segment.row.shotKey);
+      textMaterials.push({
+        id: textId,
+        type: "text",
+        name: titleText,
+        content: JSON.stringify({ text: titleText, styles: [] })
+      });
+      textSegments.push({
+        id: uuidUpper(),
+        material_id: textId,
+        target_timerange: {
+          start: segment.targetStartMicros,
+          duration: Math.min(2_500_000, segment.durationMicros)
+        },
+        source_timerange: { start: 0, duration: Math.min(2_500_000, segment.durationMicros) },
+        render_index: 14000,
+        track_render_index: 1
+      });
+    }
+  }
+
+  const tracks: Record<string, unknown>[] = [
+    { type: "mixed", id: ctx.ids.trackId, attribute: 0, flag: 0, segments }
+  ];
+  if (ctx.bgm) {
+    const audioId = uuidUpper();
+    const audioDuration = Math.max(ctx.totalDurationMicros, ctx.bgm.durationMicros ?? ctx.totalDurationMicros);
+    audioMaterials.push({
+      id: audioId,
+      type: "extract_music",
+      name: ctx.bgm.fileName,
+      path: toPosix(ctx.bgm.path),
+      duration: audioDuration,
+      category_name: "local"
+    });
+    tracks.push({
+      type: "audio",
+      id: uuidUpper(),
+      attribute: 0,
+      flag: 0,
+      segments: [
+        {
+          id: uuidUpper(),
+          material_id: audioId,
+          target_timerange: { start: 0, duration: ctx.totalDurationMicros },
+          source_timerange: { start: 0, duration: Math.min(ctx.totalDurationMicros, audioDuration) },
+          render_index: 0,
+          track_render_index: 0,
+          volume: 1.0
+        }
+      ]
+    });
+  }
+  if (textSegments.length > 0) {
+    tracks.push({
+      type: "text",
+      id: uuidUpper(),
+      attribute: 0,
+      flag: 0,
+      segments: textSegments
     });
   }
 
@@ -425,10 +564,11 @@ export function buildDraftJson(plan: DraftPlan, ctx: BuildJsonContext): { conten
     duration: ctx.totalDurationMicros,
     config: {},
     canvas_config: { width: ctx.canvas.width, height: ctx.canvas.height },
-    tracks: [{ type: "mixed", id: ctx.ids.trackId, attribute: 0, flag: 0, segments }],
+    tracks,
     materials: {
       videos: videoMaterials,
-      texts: [],
+      audios: audioMaterials,
+      texts: textMaterials,
       speeds,
       canvases,
       sound_channel_mappings: soundChannelMappings,
@@ -696,22 +836,17 @@ export function parseJianyingRootIndex(indexRaw: string): Record<string, unknown
   return parsed as Record<string, unknown>;
 }
 
-/** 将草稿视频复制到 materials/video/：相同源路径去重，不同源路径同名自动加后缀防覆盖。 */
-export async function copyDraftVideosDedup(
-  segments: readonly Pick<DraftSegment, "sourceAbsolutePath" | "row">[],
-  videoDir: string,
-  projectRoot?: string
-): Promise<string[]> {
-  await fs.ensureDir(videoDir);
-  const copiedBySource = new Set<string>();
+/** 为草稿视频分配去重后的副本文件名（与 copyDraftVideosDedup 同源，供 buildDraftJson 写草稿内路径）。 */
+export function planDraftVideoCopyNames(
+  segments: readonly Pick<DraftSegment, "sourceAbsolutePath" | "row">[]
+): Map<string, string> {
+  const nameBySourceKey = new Map<string, string>();
   const usedVideoNames = new Set<string>();
-  const copiedFiles: string[] = [];
   for (const segment of segments) {
     const sourceKey = process.platform === "win32"
       ? path.resolve(segment.sourceAbsolutePath).toLowerCase()
       : path.resolve(segment.sourceAbsolutePath);
-    if (copiedBySource.has(sourceKey)) continue;
-    copiedBySource.add(sourceKey);
+    if (nameBySourceKey.has(sourceKey)) continue;
     const rawBase = path.basename(segment.row.videoFile!);
     const ext = path.extname(rawBase);
     const stem = rawBase.slice(0, rawBase.length - ext.length);
@@ -722,6 +857,28 @@ export async function copyDraftVideosDedup(
       suffix += 1;
     }
     usedVideoNames.add(process.platform === "win32" ? targetName.toLowerCase() : targetName);
+    nameBySourceKey.set(sourceKey, targetName);
+  }
+  return nameBySourceKey;
+}
+
+/** 将草稿视频复制到 materials/video/：相同源路径去重，不同源路径同名自动加后缀防覆盖。 */
+export async function copyDraftVideosDedup(
+  segments: readonly Pick<DraftSegment, "sourceAbsolutePath" | "row">[],
+  videoDir: string,
+  projectRoot?: string
+): Promise<string[]> {
+  await fs.ensureDir(videoDir);
+  const nameBySourceKey = planDraftVideoCopyNames(segments);
+  const copiedBySource = new Set<string>();
+  const copiedFiles: string[] = [];
+  for (const segment of segments) {
+    const sourceKey = process.platform === "win32"
+      ? path.resolve(segment.sourceAbsolutePath).toLowerCase()
+      : path.resolve(segment.sourceAbsolutePath);
+    if (copiedBySource.has(sourceKey)) continue;
+    copiedBySource.add(sourceKey);
+    const targetName = nameBySourceKey.get(sourceKey)!;
     if (projectRoot !== undefined) {
       await assertNoSymlinkInsideRoot(projectRoot, segment.sourceAbsolutePath, "草稿视频源文件");
     }
@@ -897,7 +1054,9 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
   issues.push(...profileIssues);
   if (profileIssues.length > 0) return fail(null);
 
-  const plan = await buildDraftPlan(options.projectRoot, options.draftName);
+  const plan = await buildDraftPlan(options.projectRoot, options.draftName, {
+    keepMissingGaps: options.keepMissingGaps
+  });
   const blocking = plan.issues.filter((issue) => issue.code !== "roughcut-missing-material" && issue.code !== "jianying-draft-skip");
   if (blocking.length > 0) {
     issues.push(...blocking);
@@ -994,6 +1153,50 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     return fail(plan);
   }
 
+  let bgmInfo: { sourceAbs: string; fileName: string; draftPath: string; durationMicros?: number } | undefined;
+  if (options.bgmPath) {
+    const bgmAbs = path.resolve(options.bgmPath);
+    const bgmStat = await fs.lstat(bgmAbs).catch(() => null);
+    if (!bgmStat || bgmStat.isSymbolicLink() || !bgmStat.isFile()) {
+      issues.push({
+        code: "jianying-draft-error",
+        message: "BGM 音频文件不存在、不是普通文件或为符号链接：" + bgmAbs,
+        path: bgmAbs
+      });
+      return fail(plan);
+    }
+    const bgmExt = path.extname(bgmAbs).toLowerCase();
+    if (!SUPPORTED_BGM_EXTENSIONS.has(bgmExt)) {
+      issues.push({
+        code: "jianying-draft-error",
+        message: "BGM 音频格式不支持（仅支持 mp3/wav/m4a/aac/flac）：" + bgmAbs,
+        path: bgmAbs
+      });
+      return fail(plan);
+    }
+    const bgmFileName = path.basename(bgmAbs);
+    const detectedSeconds = mediaDurationSeconds(bgmAbs);
+    bgmInfo = {
+      sourceAbs: bgmAbs,
+      fileName: bgmFileName,
+      draftPath: path.join(draftDir, "materials", "audio", bgmFileName),
+      ...(detectedSeconds !== undefined ? { durationMicros: Math.round(detectedSeconds * 1_000_000) } : {})
+    };
+  }
+
+  const copyNameMap = planDraftVideoCopyNames(plan.segments);
+  for (const segment of plan.segments) {
+    const sourceKey = process.platform === "win32"
+      ? path.resolve(segment.sourceAbsolutePath).toLowerCase()
+      : path.resolve(segment.sourceAbsolutePath);
+    const targetName = copyNameMap.get(sourceKey);
+    if (targetName) {
+      segment.draftMediaPath = path.join(draftDir, "materials", "video", targetName);
+    }
+  }
+
+  const { config: projectConfig } = await readProjectConfig(options.projectRoot);
+  const derivedCanvas = aspectRatioToCanvasSize(projectConfig?.aspect_ratio);
   const materialsSize = plan.segments.reduce(async (sumPromise, segment) => {
     const sum = await sumPromise;
     try {
@@ -1005,13 +1208,18 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
   const ctx: BuildJsonContext = {
     ids: { draftId: uuidUpper(), timelineId: uuidUpper(), projectId: uuidUpper(), trackId: uuidUpper() },
     nowMicros: Date.now() * 1000,
-    canvas: { width: options.canvasWidth ?? 1920, height: options.canvasHeight ?? 1080 },
+    canvas: {
+      width: options.canvasWidth ?? derivedCanvas.width,
+      height: options.canvasHeight ?? derivedCanvas.height
+    },
     profile,
     draftDir,
     draftsRoot: resolvedDraftsRoot,
     draftName: plan.draftName,
     totalDurationMicros: plan.totalDurationMicros,
-    materialsSizeBytes: await materialsSize
+    materialsSizeBytes: await materialsSize,
+    ...(bgmInfo ? { bgm: { fileName: bgmInfo.fileName, path: bgmInfo.draftPath, durationMicros: bgmInfo.durationMicros } } : {}),
+    ...(options.chapterTitles === true ? { chapterTitles: true } : {})
   };
   const json = buildDraftJson(plan, ctx);
   const contentText = JSON.stringify(json.content);
@@ -1086,6 +1294,12 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
     await fs.copy(path.join(draftDir, "Timelines", "project.json"), path.join(draftDir, "Timelines", "project.json.bak"));
 
     await copyDraftVideosDedup(plan.segments, path.join(draftDir, "materials", "video"), options.projectRoot);
+    if (bgmInfo) {
+      const audioDir = path.join(draftDir, "materials", "audio");
+      await fs.ensureDir(audioDir);
+      await assertNoSymlinkInsideRoot(audioDir, bgmInfo.draftPath, "草稿 BGM 目标路径");
+      await fs.copyFile(bgmInfo.sourceAbs, bgmInfo.draftPath);
+    }
 
     const nowSeconds = Math.floor(ctx.nowMicros / 1_000_000);
     await fs.writeFile(

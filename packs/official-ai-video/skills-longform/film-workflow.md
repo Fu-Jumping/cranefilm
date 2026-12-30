@@ -77,6 +77,7 @@
 - D64 模式下：正文唯一事实源是 `03_分镜与镜头/`（不再另建空索引目录），Step 4／Step 5 各自顶层只保留只读发片提示词总单（严禁手改 3 份自动只读总单，支持 `workflow.single_file_shot: true` 可选单镜单文件模式）。
 - **桌面端手工锁定边界（`.cranefilm/shot-overrides.json`）**：桌面端手工锁定的镜头/关键帧发片提示词保存在 `.cranefilm/shot-overrides.json`，外部 AI 严禁篡改或删除该文件；修改 `03_分镜与镜头/` 后 `content assemble` 仍会保留锁定稿，不会覆盖导演手工锁定文案，外部 AI 须留意 CLI/MCP 锁定提示并由导演在桌面端核对合并或解锁。
 - D64 模式下，Step 3 默认按一镜头汇总（含 1–6 个分镜，或可选单镜一体化文件）组织在 `03_分镜与镜头/`；Step 4 与 Step 5 不再生成逐镜 `.md` 文件，分别按一关键帧发片区块、一镜头动作链发片区块汇总在顶层只读总单中。
+- **数据驱动的流程适配（不新增题材开关）**：无剧情的并列多镜头合集或已有图片转视频项目仍共用同一套 `场 / 镜头组 / 镜头` 骨架，不按题材拆分模式开关。无剧情/剧本需求时可省略或轻量保留 Step 1（`01_概念策划/`）；配置 `workflow.keyframe_mode: skip` 或 `platforms.image.default: none` 时自动跳过 Step 4 校验。已有本地图片可直接用 `cranefilm shot batch-from-images` 批量建镜并收编为已通过关键帧（不虚造 Step 2 实体），或用 `cranefilm media import-batch --category keyframe|video --map-by-order --start-shot <n>` 按顺序导入。跨镜头重复的前导、收束与负面约束统一写入 `00_镜头组总览.md` 的可选人工区块（`组公共前段` / `组公共后段` / `组公共负面约束`）。
 - 若维护的是官方 pack，修改 `packs/official-ai-video/` 后必须确保双层 skill（`skills-longform/` 与 `skills/`）一致，并按需对目标创作项目运行 `cranefilm sync` 同步 4 家 IDE 运行镜像（`.codex/`、`.cursor/`、`.claude/`、`.trae/`）、通用开放标准技能目录 `.agents/skills/` 以及 4 份轻量宿主引导指针（`GEMINI.md`、`.windsurfrules`、`.clinerules`、`.github/copilot-instructions.md`，尊重无托管标记的用户自定义文件）；这些镜像与指针均不作为项目事实源。
 
 ### 路由映射

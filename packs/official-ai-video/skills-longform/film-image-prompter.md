@@ -38,7 +38,8 @@ Step 4 技能。负责生成面向项目默认图片平台的中文图片提示�
 ### 默认平台与关键帧模式
 
 - 平台：由项目初始化时选择并记录（`platforms.image.default`，支持 `midjourney` / `gpt-image-2` / `dreamina` / `nanobanana` / `gpt-image` / `libtv` / `openai` / `none`）
-- 关键帧策略：由 `workflow.keyframe_mode` 控制：`all`（默认逐镜生图）、`on_demand`（按需生图或标注画布对话自生）、`skip`（跳过独立 Step 4 校验）
+- 关键帧策略：由 `workflow.keyframe_mode` 控制：`all`（默认逐镜生图）、`on_demand`（按需生图或标注画布对话自生）、`skip`（跳过独立 Step 4 校验）；当 `platforms.image.default: none` 且已有本地关键帧入库（如通过 `cranefilm shot batch-from-images` 或 `media import-batch --category keyframe` 导入并审核选用）时，同样直接跳过 Step 4 生图校验并供 Step 5 直连消费。
+- 风格参考图自动继承：配置 `style_mode: reference` 时，整理工具自动把已声明的 `@...风格图` 并入 Step 4 参考资产清单，并透传风格实体「画面中必须避免的内容」与 `image_avoid_words` 到 `#### 负面约束`。
 - 默认画幅：继承 `project.config.yaml` 的 `aspect_ratio`（默认 `16:9`，可配置为 `21:9` 等）
 - 默认维护形态：Markdown 交付层
 
@@ -47,7 +48,7 @@ Step 4 技能。负责生成面向项目默认图片平台的中文图片提示�
 - 固定交付合同增加 `## 平台执行参数`。
 - `可复制提示词` 为英文：按 Subject / Medium / Environment / Lighting / Color / Mood / Composition 七要素组织；**风格方向不写死**，默认实拍电影感收尾（`photorealistic film still, shot on 65mm film, anamorphic lens, extreme detail`），项目按画面风格显式声明插画、水墨、像素、动漫等其他方向时替换收尾与视觉描述词，7 要素结构与参数行不变；末尾参数行按项目画幅输出 `--ar <aspect_ratio> --style raw --v 8.2`（`--stylize` 仅在 `platforms.image.stylize` 显式配置时输出，不硬编码默认数值）；正文（不含避免段）≤1024 字符。
 - 若 `workflow.keyframe_mode === "on_demand"` 且该关键帧标为「画布对话自生 / 按需占位」，免除 MJ 英文、180 字中文与参数硬校验。
-- `避免:` 段保留：只写单词级 `--no` 项或正向描述，禁止短语式否定。
+- `避免:` 段保留：只写单词级 `--no` 项或正向描述，禁止短语式否定；整理工具在拼装 Midjourney `可复制提示词` 时会自动把末尾纯英文 `避免:` 改写为 `--no ...`，并把缺失的 `--v 8.2 --ar <aspect_ratio> --style raw` 参数补齐到行尾。
 - `@xx三视图` / `@xx场景图` / `@xx道具图` 语义引用统一保留在 `中文完整版本` 与参考素材栏；Midjourney 的英文 `可复制提示词` 保持纯英文可直接复制投喂，不再要求内嵌中文 `@` 标签；执行层通过图生图或 `--oref` 映射，不写死 URL。
 - 风格方向属于内容层，机器不校验，由项目初始化时选择并记录或按单个关键帧画面决定。
 - 平台事实、写作法则与踩坑见 `workflow/indexes/platform-midjourney-v82.md`（相对路径引用）。

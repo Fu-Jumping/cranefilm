@@ -1110,6 +1110,9 @@ export function renderResearchIngestSummary(result: ResearchIngestResult): strin
   for (const file of result.createdFiles) {
     lines.push(`  - ${file.kind}: ${file.path}`);
   }
+  if (result.indexUpdated) {
+    lines.push(`  - updated index: ${researchDir}/${researchIndexFileName}`);
+  }
   if (result.toolboxCommand) {
     lines.push(`- toolbox command: ${result.toolboxCommand}`);
   }

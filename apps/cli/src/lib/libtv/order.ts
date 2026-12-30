@@ -315,7 +315,8 @@ export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBacken
     const node = lookup.node;
     const data = node.data ?? {};
     const params = (data.params ?? {}) as Record<string, unknown>;
-    const placeholders = promptPlaceholders(typeof params.prompt === "string" ? params.prompt : "");
+    const rawPromptText = typeof params.prompt === "string" ? params.prompt : "";
+    const placeholders = promptPlaceholders(rawPromptText);
     const picked = pickOrderList(params);
     if (!picked) {
       if (expectedTokens.length === 0 && placeholders.length === 0) {
@@ -364,6 +365,24 @@ export async function verifyLibtvOrder(projectRoot: string, backend: LibTvBacken
         issues.push({
           code: "order-placeholder-out-of-range",
           message: `${label}占位符 ${placeholder.kind} ${placeholder.index} 超出引用顺序范围: ${name}`,
+          path: sourcePath
+        });
+      }
+    }
+    if (order.length > 0 && placeholders.length === 0) {
+      const remainingRawTokens = [
+        ...new Set(
+          [
+            ...rawPromptText.matchAll(
+              /@([^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?(?:三视图|场景图|道具图|风格图|参考图|背影图|比例尺图|设定图|衔接帧))/gu
+            )
+          ].map((m) => m[0])
+        )
+      ];
+      if (remainingRawTokens.length > 0) {
+        issues.push({
+          code: "order-raw-token-remaining",
+          message: `${label}提示词仍保留未转写的原始引用标记（${remainingRawTokens.join("、")}），未转为 {{${referenceKind} N}} 占位符: ${name}`,
           path: sourcePath
         });
       }

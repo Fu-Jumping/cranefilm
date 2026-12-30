@@ -48,7 +48,8 @@ import {
   renderFencedCodeBlock,
   renderFencedCodeBlockLines,
   splitMarkdownTableRow,
-  updateCodeFenceState
+  updateCodeFenceState,
+  type CodeFenceState
 } from "./markdown-fence.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
 import {
@@ -66,14 +67,16 @@ import {
   videoPurpose,
   type MediaRecord
 } from "./media-records.js";
-import { readProjectConfig } from "./project-config.js";
+import { readProjectConfig, type ExtendedProjectConfig } from "./project-config.js";
 import {
   declaredReferenceAssetTokens,
   deduplicateReferenceAssetsWithBareEntityRefs,
+  extractBoundReferenceAssets,
   extractBoundReferenceAssetsWithEntityRefs,
   extractDeclaredTokenFileLinks,
   extractDeclaredTokenPendingNotes,
   extractReferenceAssets,
+  isIllustrativePlaceholderAssetName,
   stripEntityRefSyntax,
   unwrapInlineCodeAtTokens,
   type ReferenceAssetToken
@@ -372,9 +375,12 @@ function isUnhashedAutoBlockTemplateSkeleton(body: string): boolean {
 
 function isUnhashedAutoBlockPlaceholder(body: string): boolean {
   const trimmed = stripTrailingNewlines(body).trim();
+  const unwrapped = unwrapFencedBlock(trimmed).trim();
   return (
     trimmed.length === 0 ||
+    unwrapped.length === 0 ||
     UNHASHED_AUTO_BLOCK_PLACEHOLDER_PATTERN.test(trimmed) ||
+    UNHASHED_AUTO_BLOCK_PLACEHOLDER_PATTERN.test(unwrapped) ||
     isUnhashedAutoBlockTemplateSkeleton(trimmed)
   );
 }
@@ -638,17 +644,34 @@ function extractProhibitiveClauses(raw: string): string[] {
  * - 简短的纯负面名词短语（如 `塑料花/花圈/香烛/多余民俗供品`、`流动明水`）允许保留；
  * - 正向要求、背景说明或元标签一律过滤。
  */
+const COMPOUND_PROHIBITION_VERB_PATTERN =
+  /(?:严禁|禁止|不得|切忌|切勿|不要|避免|绝不|不能|不可|勿)(?:随意|擅自|过度|轻易)?(?:改变|更改|改动|修改|替换|破坏|丢失|偏离|篡改|混淆|打乱|歪曲|扭曲|遮挡|裁剪|拉伸|重新设计|重绘|切换|添加|增加|删减)/u;
+
 function extractAvoidListItems(raw: string): string[] {
   const results: string[] = [];
-  for (const part of splitByDelimitersOutsideParens(raw, LIST_DELIMITERS)) {
-    const candidate = stripLeadingConjunction(part);
-    if (!candidate || candidate.length > 120) continue;
-    if (hasExplicitProhibition(candidate)) {
-      results.push(candidate);
-      continue;
-    }
-    if (candidate.length <= 32 && !POSITIVE_OR_META_CLAUSE_PATTERN.test(candidate)) {
-      results.push(candidate);
+  for (const sentence of splitByDelimitersOutsideParens(raw, SENTENCE_DELIMITERS)) {
+    for (const commaClause of splitByDelimitersOutsideParens(sentence, COMMA_DELIMITERS)) {
+      const trimmedClause = stripLeadingConjunction(commaClause);
+      if (!trimmedClause) continue;
+      // 含“禁止改变/不得替换/严禁破坏”等动宾约束的顿号并列句（如「禁止改变原画构图、画风、笔触和主体造型」）
+      // 必须整句保留，避免按顿号切碎产生「- 排除：画风」之类语义反转的残句。
+      if (COMPOUND_PROHIBITION_VERB_PATTERN.test(trimmedClause) && trimmedClause.includes("、")) {
+        if (trimmedClause.length <= 120) {
+          results.push(trimmedClause);
+        }
+        continue;
+      }
+      for (const part of splitByDelimitersOutsideParens(trimmedClause, LIST_DELIMITERS)) {
+        const candidate = stripLeadingConjunction(part);
+        if (!candidate || candidate.length > 120) continue;
+        if (hasExplicitProhibition(candidate)) {
+          results.push(candidate);
+          continue;
+        }
+        if (candidate.length <= 32 && !POSITIVE_OR_META_CLAUSE_PATTERN.test(candidate)) {
+          results.push(candidate);
+        }
+      }
     }
   }
   return results;
@@ -873,14 +896,204 @@ function extractAvoidFromSectionBody(
   }
 }
 
-function isStep2SingleEntityPath(relPath?: string): boolean {
-  if (!relPath) return false;
+const SETTING_CATEGORY_TOKEN_KIND: Record<TopLevelSettingKind, ReferenceAssetToken["kind"]> = {
+  character: "character-triview",
+  scene: "scene-image",
+  prop: "prop-image",
+  style: "style-image"
+};
+
+const SETTING_CATEGORY_KIND_BY_DIR = new Map<string, TopLevelSettingKind>(
+  (Object.entries(SETTING_CATEGORY_DIRS) as Array<[TopLevelSettingKind, string]>).map(([kind, dirName]) => [
+    dirName,
+    kind
+  ])
+);
+
+function isCompatibleSettingTokenKind(category: TopLevelSettingKind, kind: ReferenceAssetToken["kind"]): boolean {
+  return kind === SETTING_CATEGORY_TOKEN_KIND[category] || kind === "reference-image";
+}
+
+function parseStep2SingleEntityPathInfo(
+  relPath?: string
+): { categoryKind: TopLevelSettingKind; entityDir: string } | null {
+  if (!relPath) return null;
   const parts = relPath.replace(/\\/gu, "/").split("/").filter(Boolean);
-  return (
-    parts.length >= 4 &&
-    parts[0] === STEP_DIR_BY_NUMBER[2] &&
-    (SETTING_CATEGORY_DIR_NAMES as readonly string[]).includes(parts[1] ?? "")
-  );
+  if (parts.length < 4 || parts[0] !== STEP_DIR_BY_NUMBER[2]) return null;
+  const categoryKind = SETTING_CATEGORY_KIND_BY_DIR.get(parts[1] ?? "");
+  if (!categoryKind) return null;
+  return { categoryKind, entityDir: parts[2] ?? "" };
+}
+
+function isStep2SingleEntityPath(relPath?: string): boolean {
+  return parseStep2SingleEntityPathInfo(relPath) !== null;
+}
+
+function collectSingleEntityOwnTokens(
+  content: string,
+  relPath: string | undefined,
+  options: {
+    categoryKind?: TopLevelSettingKind;
+    entityName: string;
+    entityDir?: string;
+    variantNames?: readonly string[];
+    requireDeclared: boolean;
+    allowBareMediaLabels: boolean;
+  }
+): string[] {
+  const { categoryKind, entityName, entityDir, variantNames = [], requireDeclared, allowBareMediaLabels } = options;
+  const ownPrefixes = new Set<string>();
+  const addPrefix = (raw: string | undefined): void => {
+    const trimmed = (raw ?? "").trim();
+    if (!trimmed) return;
+    ownPrefixes.add(trimmed);
+    const stem = trimmed.replace(/[（(][^（）()]*[）)]/gu, "").trim();
+    if (stem) ownPrefixes.add(stem);
+  };
+  addPrefix(entityName);
+  addPrefix(entityDir);
+  for (const variantName of variantNames) {
+    addPrefix(variantName);
+  }
+
+  const matchesOwnName = (tokenName: string): boolean => {
+    for (const prefix of ownPrefixes) {
+      if (
+        tokenName === prefix ||
+        tokenName.startsWith(`${prefix}_`) ||
+        tokenName.startsWith(`${prefix}-`) ||
+        tokenName.startsWith(`${prefix}·`)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const declaredAll = declaredReferenceAssetTokens(content, relPath ? { relPath } : undefined);
+  const declaredTokenSet = new Set(declaredAll.map((item) => item.token));
+  const ownTokens: string[] = [];
+  const seen = new Set<string>();
+  const pushToken = (token: string): void => {
+    if (!seen.has(token)) {
+      seen.add(token);
+      ownTokens.push(token);
+    }
+  };
+
+  const leadingIndent = (line: string): number => {
+    let cols = 0;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i]!;
+      if (ch === " ") {
+        cols += 1;
+      } else if (ch === "\t") {
+        cols += 2;
+      } else {
+        break;
+      }
+    }
+    return cols;
+  };
+
+  const explicitDeclPattern = allowBareMediaLabels
+    ? /^\s*[-*]?\s*\*{0,2}(?:(?:三视图|场景图|道具图|风格图|参考图|背影图|比例尺图|设定图)(?:引用)?|引用标记|参考标记|状态参考图|角度参考图)\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u
+    : /^\s*[-*]?\s*\*{0,2}(?:三视图引用|场景图引用|道具图引用|风格图引用|参考图引用|背影图引用|比例尺图引用|设定图引用|引用标记|参考标记|状态参考图|角度参考图)\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u;
+  const excludedProseHeadingPattern =
+    /^(?:文件用途|连续性规则|下游继承规则|参考与禁忌|模板提示|负面约束|六[、.．]?\s*共同要求|共同要求|(?:中文?)?自检)$/u;
+
+  let inRefDeclSection = false;
+  let inVariantSection = false;
+  let inExcludedProseSection = false;
+  let mappingListBaseIndent: number | null = null;
+  let fence: CodeFenceState | null = null;
+
+  for (const rawLine of content.split(/\r?\n/u)) {
+    const updatedFence = updateCodeFenceState(rawLine, fence);
+    const wasInFence = fence !== null;
+    fence = updatedFence.next;
+    if (updatedFence.isFenceLine || wasInFence) {
+      continue;
+    }
+
+    const headingMatch = rawLine.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/u);
+    if (headingMatch) {
+      const level = headingMatch[1]!.length;
+      const headingText = (headingMatch[2] ?? "").trim();
+      mappingListBaseIndent = null;
+      if (level >= 2 && level <= 4) {
+        inRefDeclSection = /^(?:参考资产(?:声明|清单)?|参考图(?:版式与用途|声明|清单)?)$/u.test(headingText);
+        inVariantSection = /^(?:状态|角度)\s*[：:]/u.test(headingText);
+        inExcludedProseSection = excludedProseHeadingPattern.test(headingText);
+      } else if (level === 1) {
+        inRefDeclSection = false;
+        inVariantSection = false;
+        inExcludedProseSection = false;
+      }
+      continue;
+    }
+    if (inExcludedProseSection || rawLine.trim().length === 0) {
+      continue;
+    }
+
+    const indent = leadingIndent(rawLine);
+    if (mappingListBaseIndent !== null && indent <= mappingListBaseIndent) {
+      mappingListBaseIndent = null;
+    }
+    const unwrapped = unwrapInlineCodeAtTokens(rawLine);
+    const isMappingHeader =
+      /^\s*[-*]?\s*\*{0,2}(?:多装束参考映射|多态参考映射|参考图映射|(?:多机位|多状态|多角度)(?:\s*[\/／]\s*(?:多机位|多状态|多角度))*参考映射)\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u.test(
+        unwrapped
+      );
+    const isIndentedMappingSubItem =
+      mappingListBaseIndent !== null &&
+      indent > mappingListBaseIndent &&
+      /^\s*(?:[-*+]|\d+\.)\s+/u.test(rawLine);
+    if (isMappingHeader) {
+      mappingListBaseIndent = indent;
+    }
+    const isExplicitDeclLine = explicitDeclPattern.test(unwrapped);
+    const isVariantRefDeclLine =
+      inVariantSection &&
+      /^\s*[-*]?\s*\*{0,2}(?:(?:状态|角度|变体|主)?(?:参考图|背影图|比例尺图|设定图|三视图|场景图|道具图|风格图)|状态图|角度图)(?:引用)?\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u.test(
+        unwrapped
+      );
+    const isDirectOwnBulletLine =
+      !requireDeclared && /^\s*[-*]\s*(?:\*\*[^*]+\*\*\s*[：:]\s*)?@/u.test(unwrapped);
+
+    if (
+      !isExplicitDeclLine &&
+      !isVariantRefDeclLine &&
+      !isMappingHeader &&
+      !isIndentedMappingSubItem &&
+      !inRefDeclSection &&
+      !isDirectOwnBulletLine
+    ) {
+      continue;
+    }
+
+    const inTrustedDeclScope =
+      isExplicitDeclLine ||
+      isVariantRefDeclLine ||
+      isMappingHeader ||
+      isIndentedMappingSubItem ||
+      inRefDeclSection;
+    for (const token of extractBoundReferenceAssets(unwrapped)) {
+      if (isIllustrativePlaceholderAssetName(token.name)) continue;
+      if (categoryKind && !isCompatibleSettingTokenKind(categoryKind, token.kind)) continue;
+      if (requireDeclared && !declaredTokenSet.has(token.token)) continue;
+      if (!inTrustedDeclScope && !matchesOwnName(token.name)) continue;
+      pushToken(token.token);
+    }
+  }
+
+  for (const token of declaredAll) {
+    if ((!categoryKind || isCompatibleSettingTokenKind(categoryKind, token.kind)) && matchesOwnName(token.name)) {
+      pushToken(token.token);
+    }
+  }
+
+  return ownTokens;
 }
 
 function extractStep2AssetDefects(
@@ -889,7 +1102,7 @@ function extractStep2AssetDefects(
   targetMap: Map<string, string[]>,
   relPath?: string
 ): void {
-  const tokenPattern = /@([^@\s，。、；;：:（）()【】\[\]<>《》"'`|]+?(?:三视图|场景图|道具图|参考图|风格图|衔接帧))/gu;
+  const tokenPattern = /@([^@\s，。、；;：:（）()【】\[\]<>《》"'`|]+?(?:三视图|场景图|道具图|参考图|背影图|比例尺图|设定图|风格图|衔接帧))/gu;
   const extractTags = (text: string): string[] =>
     [...unwrapInlineCodeAtTokens(text).matchAll(tokenPattern)].map((match) => "@" + (match[1] ?? ""));
 
@@ -950,7 +1163,12 @@ function extractStep2AssetDefects(
       heading === "下游继承规则" ||
       heading === "参考资产" ||
       heading === "场景图用途" ||
-      heading === "参考图版式与用途"
+      heading === "参考图版式与用途" ||
+      heading === "连续性规则" ||
+      heading === "参考与禁忌" ||
+      heading === "关键道具" ||
+      heading === "模板提示" ||
+      (isStep2SingleEntityPath(relPath) && /^(?:状态|角度)\s*[：:]/u.test(heading))
     ) {
       continue;
     }
@@ -981,19 +1199,21 @@ function extractStep2AssetDefects(
     (/^#\s+\S/mu.test(step2Content) &&
       (isStep2SingleEntityPath(relPath) || (parsedDoc !== null && parsedDoc.items.length === 1 && parsedDoc.items[0]!.startLine <= 3)));
   if (isSingleEntityH1) {
-    const entityTokens = new Set<string>();
-    for (const token of declaredReferenceAssetTokens(step2Content, relPath ? { relPath } : undefined)) {
-      entityTokens.add(token.token);
-    }
-    for (const line of allLines) {
-      const unwrapped = unwrapInlineCodeAtTokens(line);
-      if (
-        /^\s*[-*]?\s*(?:三视图引用|场景图引用|道具图引用|风格图引用|引用标记)\s*[：:]/u.test(unwrapped) ||
-        /^\s*[-*]\s*(?:\*\*[^*]+\*\*\s*[：:]\s*)?@/u.test(unwrapped)
-      ) {
-        for (const token of extractTags(unwrapped)) entityTokens.add(token);
-      }
-    }
+    const pathInfo = parseStep2SingleEntityPathInfo(relPath);
+    const entityName =
+      parsedDoc?.items[0]?.name ??
+      step2Content.match(/^#\s+(.+?)\s*#*\s*$/mu)?.[1]?.trim() ??
+      "";
+    const variantNames = (parsedDoc?.items[0]?.children ?? []).map((child) => child.name);
+    const entityTokens = new Set<string>(
+      collectSingleEntityOwnTokens(step2Content, relPath, {
+        ...(pathInfo ? { categoryKind: pathInfo.categoryKind, entityDir: pathInfo.entityDir } : {}),
+        entityName,
+        variantNames,
+        requireDeclared: false,
+        allowBareMediaLabels: true
+      })
+    );
     if (entityTokens.size > 0) {
       extractAvoidFromSectionBody(step2Content, entityTokens, tokenFilePaths, targetMap);
     }
@@ -1070,20 +1290,40 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
       const imageFiles = dirEntries
         .filter((entry) => entry.isFile() && !entry.name.startsWith(".") && imageFileExtPattern.test(entry.name))
         .map((entry) => entry.name);
-      const declaredTokens = declaredReferenceAssetTokens(step2Content, { relPath: step2Rel });
+      const entityPathInfo = parseStep2SingleEntityPathInfo(step2Rel);
+      const parsedDoc = entityPathInfo ? parseSettingDocument(step2Content, step2Rel) : null;
+      const rawDeclaredTokens = declaredReferenceAssetTokens(step2Content, { relPath: step2Rel });
+      const ownTokenSet = entityPathInfo
+        ? new Set(
+            collectSingleEntityOwnTokens(step2Content, step2Rel, {
+              categoryKind: entityPathInfo.categoryKind,
+              entityDir: entityPathInfo.entityDir,
+              entityName:
+                parsedDoc?.items[0]?.name ??
+                step2Content.match(/^#\s+(.+?)\s*#*\s*$/mu)?.[1]?.trim() ??
+                "",
+              variantNames: (parsedDoc?.items[0]?.children ?? []).map((child) => child.name),
+              requireDeclared: false,
+              allowBareMediaLabels: true
+            })
+          )
+        : null;
+      const declaredTokens = ownTokenSet
+        ? rawDeclaredTokens.filter((token) => ownTokenSet.has(token.token))
+        : rawDeclaredTokens;
       for (const fileName of imageFiles) {
         const mediaRel = toPosix(path.posix.join(entityRelDir, fileName));
         const stem = path.posix.basename(fileName, path.posix.extname(fileName));
         const parsed = parseMediaFileName(fileName);
-        if (/(?:三视图|场景图|道具图|风格图|参考图)$/u.test(stem)) {
+        if (/(?:三视图|场景图|道具图|风格图|参考图|背影图|比例尺图|设定图)$/u.test(stem)) {
           registerTokenPathWithAlias(tokenFilePaths, `@${stem}`, mediaRel);
         }
         if (parsed) {
           const objectClean = parsed.objectId.replace(/^@/u, "");
-          if (/(?:三视图|场景图|道具图|风格图|参考图)$/u.test(objectClean)) {
+          if (/(?:三视图|场景图|道具图|风格图|参考图|背影图|比例尺图|设定图)$/u.test(objectClean)) {
             registerTokenPathWithAlias(tokenFilePaths, `@${objectClean}`, mediaRel);
           }
-          if (parsed.purpose && /(?:三视图|场景图|道具图|风格图|参考图)$/u.test(parsed.purpose)) {
+          if (parsed.purpose && /(?:三视图|场景图|道具图|风格图|参考图|背影图|比例尺图|设定图)$/u.test(parsed.purpose)) {
             registerTokenPathWithAlias(tokenFilePaths, `@${parsed.purpose}`, mediaRel);
             registerTokenPathWithAlias(tokenFilePaths, `@${objectClean}_${parsed.purpose}`, mediaRel);
           }
@@ -1283,9 +1523,11 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
           ? "场景图"
           : parsed.category === "道具"
             ? "道具图"
-            : "";
+            : parsed.category === "风格"
+              ? "风格图"
+              : "";
     if (suffix) {
-      const shortObj = parsed.displayName.replace(/^(?:道具|角色|场景)-\d+_/u, "");
+      const shortObj = parsed.displayName.replace(/^(?:道具|角色|场景|风格)-\d+_/u, "");
       if (shortObj) appendUniqueItems(tokenKnownDefects, `@${shortObj}${suffix}`, allDefects);
       if (parsed.objectId) appendUniqueItems(tokenKnownDefects, `@${parsed.objectId}${suffix}`, allDefects);
     }
@@ -1658,11 +1900,17 @@ export function shotReferenceAssets(
   const orderedStoryboards = [...shot.storyboards].sort(
     (left, right) => left.document.storyboardNumber - right.document.storyboardNumber
   );
-  const sources: string[] = [unwrapFencedBlock(shot.document.promptBefore)];
+  const sources: string[] = [
+    ...(shot.groupSharedPromptBefore ? [unwrapFencedBlock(shot.groupSharedPromptBefore)] : []),
+    unwrapFencedBlock(shot.document.promptBefore)
+  ];
   for (const storyboard of orderedStoryboards) {
     sources.push(unwrapFencedBlock(storyboard.document.videoPromptSegment));
   }
   sources.push(unwrapFencedBlock(shot.document.promptAfter));
+  if (shot.groupSharedPromptAfter) {
+    sources.push(unwrapFencedBlock(shot.groupSharedPromptAfter));
+  }
   for (const storyboard of orderedStoryboards) {
     for (const keyframe of storyboard.document.keyframes) {
       if (!isPlaceholderKeyframePrompt(keyframe.prompt)) {
@@ -1822,14 +2070,29 @@ export function collectShotNegativeConstraints(
   index: MaterialIndex
 ): ShotNegativeConstraints {
   const customBlockItems: string[] = [];
-  if (shot.document.customNegatives) {
-    const body = unwrapFencedBlock(shot.document.customNegatives);
+  const parseCustomNegativeBlock = (rawBlock: string | null | undefined): void => {
+    if (!rawBlock) return;
+    const body = unwrapFencedBlock(rawBlock);
     for (const rawLine of body.split(/\r?\n/u)) {
       const cleaned = rawLine.replace(/^\s*(?:[-*•]|\d+[.)])\s*/u, "").trim().replace(/[。；;]+$/u, "");
       if (!cleaned || /^(?:（?(?:无|暂无|待补充)）?)$/u.test(cleaned)) continue;
+      const withoutPrefix = cleaned.replace(/^(?:排除|避免)\s*[：:]\s*/u, "").trim();
+      if (
+        withoutPrefix.length > 0 &&
+        !hasExplicitProhibition(withoutPrefix) &&
+        /[、，,；;]/u.test(withoutPrefix)
+      ) {
+        const parts = splitNegativeItemsOutsideParens(withoutPrefix);
+        if (parts.length > 0) {
+          customBlockItems.push(...parts);
+          continue;
+        }
+      }
       customBlockItems.push(cleaned);
     }
-  }
+  };
+  parseCustomNegativeBlock(shot.groupSharedNegatives);
+  parseCustomNegativeBlock(shot.document.customNegatives);
 
   const commonSectionItems = extractCommonSectionNegativeItems(shot.document.raw);
 
@@ -2346,17 +2609,6 @@ export async function readShotOverridesForAssemble(
 
 /* ------------------------------ 02 设定总表 ------------------------------ */
 
-const SETTING_CATEGORY_TOKEN_KIND: Record<TopLevelSettingKind, ReferenceAssetToken["kind"]> = {
-  character: "character-triview",
-  scene: "scene-image",
-  prop: "prop-image",
-  style: "style-image"
-};
-
-function isCompatibleSettingTokenKind(category: TopLevelSettingKind, kind: ReferenceAssetToken["kind"]): boolean {
-  return kind === SETTING_CATEGORY_TOKEN_KIND[category] || kind === "reference-image";
-}
-
 function collectOwnSettingOverviewTokens(
   content: string,
   relPath: string,
@@ -2365,123 +2617,14 @@ function collectOwnSettingOverviewTokens(
   entityDir: string,
   variantNames: readonly string[]
 ): string[] {
-  const ownPrefixes = new Set<string>();
-  const addPrefix = (raw: string): void => {
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-    ownPrefixes.add(trimmed);
-    const stem = trimmed.replace(/[（(][^（）()]*[）)]/gu, "").trim();
-    if (stem) ownPrefixes.add(stem);
-  };
-  addPrefix(entityName);
-  addPrefix(entityDir);
-  for (const variantName of variantNames) {
-    addPrefix(variantName);
-  }
-
-  const matchesOwnName = (tokenName: string): boolean => {
-    for (const prefix of ownPrefixes) {
-      if (
-        tokenName === prefix ||
-        tokenName.startsWith(`${prefix}_`) ||
-        tokenName.startsWith(`${prefix}-`) ||
-        tokenName.startsWith(`${prefix}·`)
-      ) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  const declaredAll = declaredReferenceAssetTokens(content, { relPath });
-  const declaredTokenSet = new Set(declaredAll.map((item) => item.token));
-  const ownTokens: string[] = [];
-  const seen = new Set<string>();
-  const pushToken = (token: string): void => {
-    if (!seen.has(token)) {
-      seen.add(token);
-      ownTokens.push(token);
-    }
-  };
-
-  const leadingIndent = (line: string): number => {
-    let cols = 0;
-    for (let i = 0; i < line.length; i += 1) {
-      const ch = line[i]!;
-      if (ch === " ") {
-        cols += 1;
-      } else if (ch === "\t") {
-        cols += 2;
-      } else {
-        break;
-      }
-    }
-    return cols;
-  };
-
-  let inRefDeclSection = false;
-  let inVariantSection = false;
-  let mappingListBaseIndent: number | null = null;
-  for (const rawLine of content.split(/\r?\n/u)) {
-    const headingMatch = rawLine.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/u);
-    if (headingMatch) {
-      const level = headingMatch[1]!.length;
-      const headingText = (headingMatch[2] ?? "").trim();
-      mappingListBaseIndent = null;
-      if (level >= 2 && level <= 4) {
-        inRefDeclSection = /^(?:参考资产(?:声明|清单)?|参考图(?:版式与用途|声明|清单)?)$/u.test(headingText);
-        inVariantSection = /^(?:状态|角度)\s*[：:]/u.test(headingText);
-      } else if (level === 1) {
-        inRefDeclSection = false;
-        inVariantSection = false;
-      }
-      continue;
-    }
-    if (rawLine.trim().length === 0) {
-      continue;
-    }
-    const indent = leadingIndent(rawLine);
-    if (mappingListBaseIndent !== null && indent <= mappingListBaseIndent) {
-      mappingListBaseIndent = null;
-    }
-    const unwrapped = unwrapInlineCodeAtTokens(rawLine);
-    const isMappingHeader =
-      /^\s*[-*]?\s*\*{0,2}(?:多装束参考映射|多态参考映射|参考图映射|(?:多机位|多状态|多角度)(?:\s*[\/／]\s*(?:多机位|多状态|多角度))*参考映射)\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u.test(
-        unwrapped
-      );
-    const isIndentedMappingSubItem =
-      mappingListBaseIndent !== null &&
-      indent > mappingListBaseIndent &&
-      /^\s*(?:[-*+]|\d+\.)\s+/u.test(rawLine);
-    if (isMappingHeader) {
-      mappingListBaseIndent = indent;
-    }
-    const isExplicitDeclLine =
-      /^\s*[-*]?\s*\*{0,2}(?:三视图引用|场景图引用|道具图引用|风格图引用|参考图引用|引用标记|参考标记|状态参考图|角度参考图)\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u.test(
-        unwrapped
-      );
-    const isVariantRefDeclLine =
-      inVariantSection &&
-      /^\s*[-*]?\s*\*{0,2}(?:(?:状态|角度|变体|主)?(?:参考图|三视图|场景图|道具图|风格图)|状态图|角度图)(?:引用)?\*{0,2}(?:\s*[（(][^）)\r\n]*[）)])?\*{0,2}\s*[：:]/u.test(
-        unwrapped
-      );
-    if (!isExplicitDeclLine && !isVariantRefDeclLine && !isMappingHeader && !isIndentedMappingSubItem && !inRefDeclSection) {
-      continue;
-    }
-    for (const token of extractReferenceAssets(unwrapped)) {
-      if (isCompatibleSettingTokenKind(categoryKind, token.kind) && declaredTokenSet.has(token.token)) {
-        pushToken(token.token);
-      }
-    }
-  }
-
-  for (const token of declaredAll) {
-    if (isCompatibleSettingTokenKind(categoryKind, token.kind) && matchesOwnName(token.name)) {
-      pushToken(token.token);
-    }
-  }
-
-  return ownTokens;
+  return collectSingleEntityOwnTokens(content, relPath, {
+    categoryKind,
+    entityName,
+    entityDir,
+    variantNames,
+    requireDeclared: true,
+    allowBareMediaLabels: false
+  });
 }
 
 /** 渲染只读总览 `02_世界设定/00_设定总表.md`（确定性排序，无时间戳）。 */
@@ -2828,10 +2971,73 @@ export function contentIndexRelPath(): string {
   return toPosix(path.join(STEP_DIR_BY_NUMBER[3], CONTENT_INDEX_FILE));
 }
 
+function normalizeConfigWordList(raw: string | string[] | undefined): string[] {
+  if (!raw) return [];
+  const items = Array.isArray(raw) ? raw : [raw];
+  return items
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+function appendGlobalStyleTokensIfReferenceMode(
+  assets: readonly ReferenceAssetToken[],
+  index: MaterialIndex,
+  styleMode?: ExtendedProjectConfig["style_mode"]
+): ReferenceAssetToken[] {
+  if (styleMode !== "reference") return [...assets];
+  const seen = new Set(assets.map((token) => token.token));
+  const merged = [...assets];
+  const declared = index.declaredTokens ? [...index.declaredTokens].sort(compareDeterministic) : [];
+  for (const token of declared) {
+    if (!token.endsWith("风格图") || seen.has(token)) continue;
+    seen.add(token);
+    merged.push({
+      token,
+      name: token.replace(/^@/u, "").replace(/风格图$/u, ""),
+      kind: "style-image"
+    });
+  }
+  return merged;
+}
+
+function formatMidjourneyCopyablePrompt(
+  raw: string,
+  options?: { aspectRatio?: string; stylize?: number }
+): string {
+  let text = raw.trim();
+  if (!text) return text;
+  const cjkPattern = /[\u4e00-\u9fff]/u;
+  text = text.replace(/(?:\r?\n|^)\s*避免[：:]\s*([^\r\n]+)\s*$/u, (full, avoidRaw: string) => {
+    const cleaned = avoidRaw.trim().replace(/[。；;，,]+$/u, "");
+    if (!cleaned || cjkPattern.test(cleaned)) {
+      return full;
+    }
+    if (/(?:^|\s)--no\b/iu.test(text.slice(0, -full.length))) {
+      return "";
+    }
+    return ` --no ${cleaned}`;
+  });
+  const normalizedAspect = options?.aspectRatio?.trim() || "16:9";
+  const missingParams: string[] = [];
+  if (!/(?:^|\s)--v\s+\d/iu.test(text)) missingParams.push("--v 8.2");
+  if (!/(?:^|\s)--ar\s+\d/iu.test(text)) missingParams.push(`--ar ${normalizedAspect}`);
+  if (!/(?:^|\s)--(?:style\s+raw|raw)\b/iu.test(text)) missingParams.push("--style raw");
+  if (options?.stylize !== undefined && !/(?:^|\s)--(?:stylize|s)\s+\d/iu.test(text)) {
+    missingParams.push(`--stylize ${String(options.stylize)}`);
+  }
+  if (missingParams.length > 0) {
+    text = `${text} ${missingParams.join(" ")}`.trim();
+  }
+  return text;
+}
+
 export interface RenderStep4SectionOptions {
   aspectRatio?: string;
   stylize?: number;
   imageModel?: string;
+  styleMode?: ExtendedProjectConfig["style_mode"];
+  imageAvoidWords?: string | string[];
+  turnaroundKeepWhiteBg?: boolean;
   override?: Step4KeyframeOverrideForAssemble;
 }
 
@@ -2860,16 +3066,25 @@ export function renderStep4Section(
   const sheetRelPath = STEP4_PROMPT_SHEET_REL_PATH;
   const mediaTargetDir = shotMediaTargetDirectory(shot, "keyframe");
   const ownAssets = storyboardOwnReferenceAssets(storyboard, index);
-  const assets = ownAssets.length > 0 ? ownAssets : shotReferenceAssets(shot, index);
+  const rawAssets = ownAssets.length > 0 ? ownAssets : shotReferenceAssets(shot, index);
+  const assets = appendGlobalStyleTokensIfReferenceMode(rawAssets, index, options?.styleMode);
+  const hasCharacterTriView = assets.some((token) => token.kind === "character-triview");
   const chinese = stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? ""));
   const useManualOverride = isManualPromptOverrideActive(override);
   const baseCopyable = stripEntityRefSyntax(stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? ""));
-  const copyable = useManualOverride ? stripTrailingNewlines(override!.manualPrompt!) : baseCopyable;
+  const isCanvasSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
+  const copyable = useManualOverride
+    ? stripTrailingNewlines(override!.manualPrompt!)
+    : effectivePlatform === "midjourney" && baseCopyable.length > 0 && !isCanvasSelfGen
+      ? formatMidjourneyCopyablePrompt(baseCopyable, {
+          aspectRatio: options?.aspectRatio,
+          stylize: options?.stylize
+        })
+      : baseCopyable;
   const momentText = keyframe.moment ? stripEntityRefSyntax(keyframe.moment) : null;
   const shotSizeText = storyboard.document.shotSize ? stripEntityRefSyntax(storyboard.document.shotSize) : null;
   const rawSubjectState = labeledLine(storyboard.document.bodySection, ["人物与位置", "主体状态", "画面与动作"]);
   const subjectStateText = rawSubjectState ? stripEntityRefSyntax(rawSubjectState) : null;
-  const isCanvasSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
   const placeholderText = isCanvasSelfGen
     ? "（画布对话直接生成：请结合「快速导读」「参考资产」与「关键时刻」在画布内直接生成本帧）"
     : "（本段关键帧提示词尚未写）";
@@ -2880,24 +3095,47 @@ export function renderStep4Section(
   const baseAvoidLines = [
     "- 避免：现代城市天际线、违和现代元素、塑料质感与过度磨皮。",
     "- 避免：画面出现文字、水印、平台角标或分屏拼贴。",
-    "- 避免：改变已定角色三视图的脸型、发型与服装主色。"
+    ...(hasCharacterTriView ? ["- 避免：改变已定角色三视图的脸型、发型与服装主色。"] : [])
   ];
+  const step4AssetDefects: string[] = [];
+  for (const token of assets) {
+    for (const item of getTokenMapValue(index.tokenKnownDefects, token.token) ?? []) {
+      step4AssetDefects.push(item);
+    }
+    for (const item of getTokenMapValue(index.step2AssetDefects, token.token) ?? []) {
+      step4AssetDefects.push(item);
+    }
+  }
+  const configImageAvoidWords = normalizeConfigWordList(options?.imageAvoidWords);
   const overrideAvoidTerms = (Array.isArray(override?.avoidTerms) ? override.avoidTerms : [])
     .filter((item): item is string => typeof item === "string")
     .map((item) => item.trim())
     .filter(Boolean);
-  const negativeLines =
-    override?.avoidMode === "override"
-      ? overrideAvoidTerms.length > 0
+  let negativeLines: string[];
+  if (override?.avoidMode === "override") {
+    negativeLines =
+      overrideAvoidTerms.length > 0
         ? overrideAvoidTerms.map((term) => `- 避免：${term}`)
-        : ["- （桌面端已覆写清空避免词）"]
-      : [...baseAvoidLines, ...overrideAvoidTerms.map((term) => `- 避免：${term}`)];
+        : ["- （桌面端已覆写清空避免词）"];
+  } else {
+    negativeLines = [...baseAvoidLines];
+    const seenAvoid = new Set(negativeLines.map((line) => normalizeNegativeKey(line)));
+    for (const item of [...configImageAvoidWords, ...step4AssetDefects, ...overrideAvoidTerms]) {
+      const key = normalizeNegativeKey(item);
+      if (!key || seenAvoid.has(key)) continue;
+      seenAvoid.add(key);
+      negativeLines.push(hasExplicitProhibition(item) ? `- ${item}` : `- 避免：${item}`);
+    }
+  }
 
   const paramLines = platformExecutionBlock(effectivePlatform, {
     aspectRatio: options?.aspectRatio,
     stylize: options?.stylize,
     imageModel: effectiveImageModel
   });
+  if (options?.turnaroundKeepWhiteBg === false && hasCharacterTriView) {
+    paramLines.push("", "- 角色参考图背景：允许非纯白背景（`turnaround_keep_white_bg: false`）");
+  }
   const extraParamText = formatOverrideParamsText(override?.params);
   if (extraParamText) {
     paramLines.push("", `- 桌面端覆写参数：\`${extraParamText}\``);
@@ -2931,7 +3169,7 @@ export function renderStep4Section(
             }
             return `- ${token.token}`;
           })
-        : ["本段不引用额外参考资产；只使用项目内已登记的角色三视图与场景图。"];
+        : ["本段无额外参考资产。"];
 
   const startMarker = `<!-- avw:dispatch:start kind=image scene=${shot.sceneId} group=${shot.groupId} shot=${shot.shotId} keyframe=${keyframeId} -->`;
   const lines: string[] = [
@@ -3019,13 +3257,21 @@ export function renderStep4File(
   const previewKey = mediaIdentityCanonicalKey({ category: "keyframe", objectId: shot.shotId, purpose: keyframeId });
   const ownAssets = storyboardOwnReferenceAssets(storyboard, index);
   const assets = ownAssets.length > 0 ? ownAssets : shotReferenceAssets(shot, index);
+  const hasCharacterTriView = assets.some((token) => token.kind === "character-triview");
   const chinese = stripEntityRefSyntax(stripTrailingNewlines(keyframe.prompt ?? ""));
-  const copyable = stripEntityRefSyntax(stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? ""));
+  const baseCopyable = stripEntityRefSyntax(stripTrailingNewlines(keyframe.copyablePrompt ?? keyframe.prompt ?? ""));
+  const isCanvasSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
+  const copyable =
+    platform === "midjourney" && baseCopyable.length > 0 && !isCanvasSelfGen
+      ? formatMidjourneyCopyablePrompt(baseCopyable, {
+          aspectRatio: options?.aspectRatio,
+          stylize: options?.stylize
+        })
+      : baseCopyable;
   const momentText = keyframe.moment ? stripEntityRefSyntax(keyframe.moment) : null;
   const shotSizeText = storyboard.document.shotSize ? stripEntityRefSyntax(storyboard.document.shotSize) : null;
   const rawSubjectState = labeledLine(storyboard.document.bodySection, ["人物与位置", "主体状态", "画面与动作"]);
   const subjectStateText = rawSubjectState ? stripEntityRefSyntax(rawSubjectState) : null;
-  const isCanvasSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
   const placeholderText = isCanvasSelfGen
     ? "（画布对话直接生成：请结合「快速导读」「参考资产」与「关键时刻」在画布内直接生成本帧）"
     : "（本段关键帧提示词尚未写）";
@@ -3065,7 +3311,7 @@ export function renderStep4File(
     "",
     "- 避免：现代城市天际线、违和现代元素、塑料质感与过度磨皮。",
     "- 避免：画面出现文字、水印、平台角标或分屏拼贴。",
-    "- 避免：改变已定角色三视图的脸型、发型与服装主色。",
+    ...(hasCharacterTriView ? ["- 避免：改变已定角色三视图的脸型、发型与服装主色。"] : []),
     "",
     "## 平台执行参数",
     "",
@@ -3091,7 +3337,7 @@ export function renderStep4File(
             return "- " + token.token;
           })
           .join("\n")
-      : "本段不引用额外参考资产；只使用项目内已登记的角色三视图与场景图。",
+      : "本段无额外参考资产。",
     "",
     "## 中文自检",
     "",
@@ -3129,6 +3375,11 @@ function defaultVideoModelLabel(platform: Platform, configuredModel?: string): s
 export interface RenderStep5SectionOptions {
   aspectRatio?: string;
   videoModel?: string;
+  styleMode?: ExtendedProjectConfig["style_mode"];
+  videoNoMusic?: boolean;
+  videoNoSubtitle?: boolean;
+  videoKeepAmbient?: boolean;
+  videoStyleLimit?: string | string[];
   override?: Step5VideoOverrideForAssemble;
   shotOverride?: Pick<ShotOverrideEntryForAssemble, "skipKeyframes" | "deletedKeyframeIds">;
 }
@@ -3143,7 +3394,12 @@ export function renderStep5Section(
   const override = options?.override;
   const sheetRelPath = STEP5_PROMPT_SHEET_REL_PATH;
   const mediaTargetDir = shotMediaTargetDirectory(shot, "video");
-  const assets = shotReferenceAssets(shot, index);
+  const assets = appendGlobalStyleTokensIfReferenceMode(
+    shotReferenceAssets(shot, index),
+    index,
+    options?.styleMode
+  );
+  const hasCharacterTriView = assets.some((token) => token.kind === "character-triview");
   const displayName = singleLine(shot.document.displayName) || shotLabel(shot);
   const creative = shotCreativeDuration(shot.document, shot.storyboards.map((storyboard) => storyboard.document));
   const targetDuration = creative.complete && creative.seconds !== null ? creative.seconds + " 秒" : shot.document.targetDuration ?? "15 秒";
@@ -3200,21 +3456,28 @@ export function renderStep5Section(
     : stripTrailingNewlines(shot.assembly.text ?? "（分镜视频提示词片段还没写齐，暂不能生成整镜正文。）");
 
   const sc = override && isPlainObject(override.soundConstraints) ? override.soundConstraints : undefined;
+  const hasExplicitConfigSound =
+    options?.videoNoMusic !== undefined ||
+    options?.videoNoSubtitle !== undefined ||
+    options?.videoKeepAmbient !== undefined;
   const soundNegativeLine =
-    sc === undefined
+    sc === undefined && !hasExplicitConfigSound
       ? "- 无配乐、无字幕。"
       : (() => {
           const parts: string[] = [];
-          if (sc.keepAmbient === true) parts.push("保留环境声");
-          if (sc.noMusic !== false) parts.push("无配乐");
-          if (sc.noSubtitle !== false) parts.push("无字幕");
+          const keepAmbient = sc?.keepAmbient ?? options?.videoKeepAmbient;
+          const noMusic = sc?.noMusic ?? options?.videoNoMusic;
+          const noSubtitle = sc?.noSubtitle ?? options?.videoNoSubtitle;
+          if (keepAmbient === true) parts.push("保留环境声");
+          if (noMusic !== false) parts.push("无配乐");
+          if (noSubtitle !== false) parts.push("无字幕");
           return parts.length > 0 ? `- ${parts.join("、")}。` : null;
         })();
   const baseNegatives = [
     ...(soundNegativeLine ? [soundNegativeLine] : []),
     "- 画面里不要出现文字、字幕条、水印或平台角标。",
     "- 不得把本镜「" + displayName + "」拍成与分镜描述无关的场景或动作。",
-    "- 不得改变角色三视图已定的脸型、发型与服装主色。",
+    ...(hasCharacterTriView ? ["- 不得改变角色三视图已定的脸型、发型与服装主色。"] : []),
     "- 不得超过 " + targetDuration + "。",
     "- 不得超过 6 个连续编号的镜头段。"
   ];
@@ -3227,7 +3490,9 @@ export function renderStep5Section(
     seenNegKeys.add(key);
     extraNegativeLines.push(hasExplicitProhibition(item) ? `- ${item}` : `- 排除：${item}`);
   }
-  const styleLimitText = typeof override?.styleLimit === "string" ? override.styleLimit.trim() : "";
+  const configStyleLimitText = normalizeConfigWordList(options?.videoStyleLimit).join("、");
+  const styleLimitText =
+    (typeof override?.styleLimit === "string" && override.styleLimit.trim()) || configStyleLimitText;
   const tailStyleText = typeof override?.tailStyle === "string" ? override.tailStyle.trim() : "";
   if (styleLimitText) {
     extraNegativeLines.push(`- 风格限制：${styleLimitText}`);
@@ -3354,7 +3619,7 @@ export function renderStep5Section(
               return "- " + token.token + "：按上传顺序绑定到本镜对应主体或场景。";
             })
             .join("\n")
-        : "本镜只使用项目内已登记的角色三视图与场景图，无额外参考素材。",
+        : "本镜无额外参考素材，直接使用文字提示词或本地关键帧驱动。",
     "",
     "#### 画布执行卡",
     "",
@@ -3395,6 +3660,7 @@ export function renderStep4PromptSheet(
   overrides?: ShotOverridesForAssemble | null
 ): string {
   const platforms = platformDefaults(config);
+  const extConfig = config as ExtendedProjectConfig | null;
   const keyframeMode = effectiveKeyframeMode(config);
   const pathConflicts = step4PathConflicts(tree);
   const sections: string[] = [];
@@ -3428,6 +3694,9 @@ export function renderStep4PromptSheet(
           aspectRatio: platforms.aspectRatio,
           stylize: platforms.stylize,
           imageModel: platforms.imageModel,
+          styleMode: extConfig?.style_mode,
+          imageAvoidWords: extConfig?.image_avoid_words,
+          turnaroundKeepWhiteBg: extConfig?.turnaround_keep_white_bg,
           override: kfOverrides.get(keyframe.id)
         });
         if (rendered) {
@@ -3473,6 +3742,7 @@ export function renderStep5PromptSheet(
   overrides?: ShotOverridesForAssemble | null
 ): string {
   const platforms = platformDefaults(config);
+  const extConfig = config as ExtendedProjectConfig | null;
   const sections: string[] = [];
 
   const shotsMap = overrides && isPlainObject(overrides.shots) ? overrides.shots : undefined;
@@ -3485,6 +3755,11 @@ export function renderStep5PromptSheet(
       renderStep5Section(shot, platforms.video, index, {
         aspectRatio: platforms.aspectRatio,
         videoModel: platforms.videoModel,
+        styleMode: extConfig?.style_mode,
+        videoNoMusic: extConfig?.video_no_music,
+        videoNoSubtitle: extConfig?.video_no_subtitle,
+        videoKeepAmbient: extConfig?.video_keep_ambient,
+        videoStyleLimit: extConfig?.video_style_limit,
         override: videoOverride,
         shotOverride
       })
@@ -3521,6 +3796,7 @@ export function renderStep5File(
   const relPath = step5FileRelPath(shot);
   const previewKey = mediaIdentityCanonicalKey({ category: "video", objectId: shot.shotId, purpose: videoPurpose });
   const assets = shotReferenceAssets(shot, index);
+  const hasCharacterTriView = assets.some((token) => token.kind === "character-triview");
   const displayName = singleLine(shot.document.displayName) || shotLabel(shot);
   const creative = shotCreativeDuration(shot.document, shot.storyboards.map((storyboard) => storyboard.document));
   const targetDuration = creative.complete && creative.seconds !== null ? creative.seconds + " 秒" : shot.document.targetDuration ?? "15 秒";
@@ -3552,7 +3828,7 @@ export function renderStep5File(
     "- 无配乐、无字幕。",
     "- 画面里不要出现文字、字幕条、水印或平台角标。",
     "- 不得把本镜「" + displayName + "」拍成与分镜描述无关的场景或动作。",
-    "- 不得改变角色三视图已定的脸型、发型与服装主色。",
+    ...(hasCharacterTriView ? ["- 不得改变角色三视图已定的脸型、发型与服装主色。"] : []),
     "- 不得超过 " + targetDuration + "。",
     "- 不得超过 6 个连续编号的镜头段。"
   ];
@@ -3646,7 +3922,7 @@ export function renderStep5File(
             return "- " + token.token + "：按上传顺序绑定到本镜对应主体或场景。";
           })
           .join("\n")
-      : "本镜只使用项目内已登记的角色三视图与场景图，无额外参考素材。",
+      : "本镜无额外参考素材，直接使用文字提示词或本地关键帧驱动。",
     "",
     "## 画布执行卡",
     "",
@@ -4675,9 +4951,13 @@ export async function checkContentConsistency(projectRoot: string): Promise<Cons
       path: conflictRelPath
     });
   }
+  const includeStep4 =
+    !(keyframeMode === "skip" || config?.platforms?.image?.default === "none") ||
+    (await fs.pathExists(path.join(projectRoot, step4PromptSheetRelPath())));
   await checkExecutionFileFreshness(projectRoot, tree, index, platformDefaults(config), issues, pathConflicts, {
     config,
-    overrides
+    overrides,
+    includeStep4
   });
 
   const overviewSpecs: Array<{ relPath: string; name: string; body: string }> = [

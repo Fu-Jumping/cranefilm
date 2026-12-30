@@ -719,7 +719,8 @@ export async function unbindDreaminaCanvas(
 export async function getCachedDreaminaReference(
   projectRoot: string,
   canvasId: string,
-  sha256: string
+  sha256: string,
+  options: { requireNode?: boolean } = {}
 ): Promise<DreaminaReferenceBinding | null> {
   const normalizedSha = sha256.trim().toLowerCase();
   if (!SHA256_PATTERN.test(normalizedSha)) return null;
@@ -729,7 +730,10 @@ export async function getCachedDreaminaReference(
   }
   if (!readResult.bindings) return null;
   const hit = readResult.bindings.references[normalizedSha];
-  if (!hit || hit.canvasId !== canvasId || hit.nodeId.length === 0) return null;
+  const requireNode = options.requireNode !== false;
+  if (!hit || hit.canvasId !== canvasId) return null;
+  if (requireNode && hit.nodeId.length === 0) return null;
+  if (!requireNode && hit.resourceId.length === 0 && hit.nodeId.length === 0) return null;
   return { ...hit };
 }
 

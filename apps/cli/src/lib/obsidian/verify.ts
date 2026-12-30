@@ -5,7 +5,7 @@ import { activeStepDirs } from "../constants.js";
 import { readProjectConfig } from "../project-config.js";
 import { buildShotGraph } from "../shot-graph.js";
 import type { VerificationIssue, VerificationResult } from "../types.js";
-import { projectRootIssues } from "../project-root.js";
+import { optionalStepDirsForConfig, projectRootIssues } from "../project-root.js";
 import { parseYaml } from "../yaml.js";
 import { safeDecodeUriPath } from "../reference-assets.js";
 import { hashContent, projectionManifestPath, readProjectionManifest } from "./manifest.js";
@@ -1034,7 +1034,7 @@ export async function verifyObsidianVault({ projectRoot, vaultRoot }: VerifyObsi
   if (!config) {
     return { ok: false, issues: configIssues };
   }
-  const optionalStepDirs = new Set(["07_发布物料"]);
+  const optionalStepDirs = optionalStepDirsForConfig(config);
   for (const stepDir of activeStepDirs(config)) {
     const stepPath = path.join(resolvedProjectRoot, stepDir);
     if (!(await fs.pathExists(stepPath)) || !(await fs.stat(stepPath)).isDirectory()) {

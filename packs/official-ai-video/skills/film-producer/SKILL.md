@@ -39,12 +39,12 @@ description: 用于把 Step 1 到 Step 5 的正式成果转成生产清单、执
 
 - Step 6 负责执行映射和总控，不重写上游创作正文。
 - 执行项必须追溯到对应镜头卡、关键帧和视频段；镜头卡与关键帧的事实源是 `03_分镜与镜头/`，Step 4／Step 5 发片总单（`04_关键帧生成/00_图片发片提示词总单.md`、`05_视频生成/00_视频发片提示词总单.md`）由其生成。
-- 检查时以 D64 契约 v1（`project.config.yaml` 声明 `formatVersion: 1` 与 `content.format_version: 1`）为规范口径按 `03_分镜与镜头/` 及 Step 4／5 发片总单核对（不混读新旧格式）；同时读取 `workflow.keyframe_mode`（`all` / `on_demand` / `skip`）、`aspect_ratio`、`platforms.video.model` 与 `platforms.video.max_shot_seconds`（默认软上限 15 秒、常规创作上限 30 秒，显式配置最高允许 120 秒）。
+- 检查时以 D64 契约 v1（`project.config.yaml` 声明 `formatVersion: 1` 与 `content.format_version: 1`）为规范口径按 `03_分镜与镜头/` 及 Step 4／5 发片总单核对（不混读新旧格式）；同时读取 `workflow.keyframe_mode`（`all` / `on_demand` / `skip`）、`platforms.image.default`、`aspect_ratio`、`platforms.video.model` 与 `platforms.video.max_shot_seconds`（默认软上限 15 秒、常规创作上限 30 秒，显式配置最高允许 120 秒）。若项目未启用 Step 1（`01_概念策划/`）、Step 2（`02_世界设定/`）或 Step 4（`04_关键帧生成/`），按实际情况核对，不要虚造缺失的上游文档。
 - 多人执行优先按连续场景、连续镜头或连续帧段分发。
 - 默认采用“样张先行，审过再批量放行”。
 - 视频执行单必须继承 Step 5 的平台执行设置，写清默认视频平台/模型（如 `seedance` / `dreamina`、`Seedance 2.0` / `Seedance 2.5`）、输入方式（含无独立关键帧时的多图参考直驱）、时长上限、画幅（`16:9` / `21:9`）和负面约束来源。
 - Step 6 不重新创造视频平台参数，不记录密钥、账号、绝对路径或供应商私有缓存。
-- 剪映后期剪辑清单（`06_执行计划/03_剪映后期剪辑清单.md`）由 `content assemble` 自动从 `03_分镜与镜头/` 抽取叠化、黑场、日期字幕、拼贴复用与片名节点生成，不得手改覆盖；片名、贴图、花字等后期包装素材放入 `06_执行计划/包装物料/`。
+- 剪映后期剪辑清单（`06_执行计划/03_剪映后期剪辑清单.md`）由 `content assemble` 自动从 `03_分镜与镜头/` 抽取叠化、黑场、日期字幕、拼贴复用、片名以及合集标记（`章节标题`、`字卡`、`角标`、`背景音乐`/`BGM`、`淡入淡出`、`静图微推`；无特定镜头引用时归入 `全局`）生成，不得手改覆盖；片名、贴图、花字等后期包装素材放入 `06_执行计划/包装物料/`。粗剪顺序表由 `roughcut plan` 生成（缺素材行展示计划时长），`jianying draft` 默认继承项目 `aspect_ratio` 画布尺寸并支持 `--keep-missing-gaps`、`--bgm`、`--chapter-titles`。
 - 当存在高复用主体或高一致性风险时，按需补出锚点统筹、锁版顺序和重复主体治理文档。
 - 执行状态引用项目 `素材记录/`，支持单选赢家与多视角素材包启用清单（`active_variants[]`、`known_defects[]`、`credits`），平台状态、下载状态、审核状态、选用四项分别写，不合并成"已完成"。
 - LibTV 对成功保存、拿不到 URL、本地保存失败三种下载结果都会自动写 `素材记录/` 与 `素材记录/生成批次/`；审核状态与选用只由人填写，工具不代写。

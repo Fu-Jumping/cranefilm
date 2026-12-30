@@ -6,7 +6,15 @@ import { afterEach, describe, expect, test } from "vitest";
 import { renderAutoBlock, renderManualBlock } from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
 import { mediaOutputDirectory, mediaRecordPath, renderMediaRecord, verifyMediaRecords, type MediaCandidateRecord, type MediaIdentity, type MediaRecord } from "../src/lib/media-records.js";
-import { checkRoughCutPlan, exportMediaPack, mediaPackSegmentDirectoryName, refreshRoughCutPlan, ROUGH_CUT_PLAN_FILE, rowShotObjectId } from "../src/lib/roughcut.js";
+import {
+  checkRoughCutPlan,
+  exportMediaPack,
+  mediaPackSegmentDirectoryName,
+  refreshRoughCutPlan,
+  renderRoughCutSummary,
+  ROUGH_CUT_PLAN_FILE,
+  rowShotObjectId
+} from "../src/lib/roughcut.js";
 import { buildDraftPlan } from "../src/lib/jianying-draft.js";
 import { syncProject } from "../src/lib/sync.js";
 import type { VerificationIssue } from "../src/lib/types.js";
@@ -163,12 +171,18 @@ describe("roughcut plan（D1 顺序与选用）", () => {
     expect(result.rows[0]!.startSeconds).toBe(0);
     expect(result.rows[0]!.endSeconds).toBeCloseTo(2, 6);
     expect(result.rows[1]!.availability).toBe("missing");
+    expect(result.rows[1]!.plannedDurationSeconds).toBe(15);
     expect(result.rows[1]!.cutOrder).toBe(2);
     expect(result.rows[1]!.videoFile).toBeNull();
+
+    const summary = renderRoughCutSummary({ ...result, issues: [] });
+    expect(summary).not.toContain("校验通过");
+    expect(summary).toContain("缺素材待补");
 
     const document = await readFile(projectRoot, ROUGH_CUT_PLAN_FILE);
     expect(document).toContain("成片顺序");
     expect(document).toContain("❌ 缺素材");
+    expect(document).toContain("计划 15 秒");
     expect(document).toContain("✅ 可用");
     expect(document).toContain("00:00.0 – 00:02.0");
 

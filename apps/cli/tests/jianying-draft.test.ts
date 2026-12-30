@@ -17,6 +17,7 @@ import {
 import { refreshRoughCutPlan } from "../src/lib/roughcut.js";
 import { syncProject } from "../src/lib/sync.js";
 import {
+  aspectRatioToCanvasSize,
   buildDraftJson,
   buildDraftPlan,
   discoverJianyingDir,
@@ -258,6 +259,62 @@ describe("jianying draft（D3 计划与明文构造）", () => {
     expect(summary).toContain("avw-draft-test");
     expect(summary).toContain("跳过 1 个镜头");
     expect(summary).toContain("下一步（必做）：打开剪映");
+  });
+
+  test("aspectRatioToCanvasSize derives canvas from project aspect_ratio", () => {
+    expect(aspectRatioToCanvasSize("21:9")).toEqual({ width: 2560, height: 1080 });
+    expect(aspectRatioToCanvasSize("9:16")).toEqual({ width: 1080, height: 1920 });
+    expect(aspectRatioToCanvasSize("16:9")).toEqual({ width: 1920, height: 1080 });
+    expect(aspectRatioToCanvasSize(undefined)).toEqual({ width: 1920, height: 1080 });
+  });
+
+  test("buildDraftJson uses draftMediaPath when present and emits optional bgm audio & chapter title text tracks", () => {
+    const plan = fakePlanFixture(5_000_000);
+    plan.segments[0]!.draftMediaPath = "E:/drafts/avw-draft-test/materials/video/shot-001_copy.mp4";
+    const { content, meta } = buildDraftJson(plan, {
+      ids: { draftId: "D", timelineId: "T", projectId: "P", trackId: "K" },
+      nowMicros: 1793000000000000,
+      canvas: { width: 2560, height: 1080 },
+      profile: { jianying: "11.6.0.14552", sha256: "", newVersion: "189.0.0", appVersion: "11.6.0" },
+      draftDir: "E:/drafts/avw-draft-test",
+      draftsRoot: "E:/drafts",
+      draftName: "avw-draft-test",
+      totalDurationMicros: 5_000_000,
+      materialsSizeBytes: 42,
+      bgm: { fileName: "theme.mp3", path: "E:/drafts/avw-draft-test/materials/audio/theme.mp3", durationMicros: 10_000_000 },
+      chapterTitles: true
+    });
+    const materials = content["materials"] as Record<string, Record<string, unknown>[]>;
+    expect(materials["videos"]![0]!["path"]).toBe("E:/drafts/avw-draft-test/materials/video/shot-001_copy.mp4");
+    expect(materials["videos"]![1]!["path"]).toBe("E:/clip/shot-002_v001_c01.mp4");
+    const metaValues = (meta["draft_materials"] as { value: Record<string, unknown>[] }[])[0]!.value;
+    expect(metaValues[0]!["file_Path"]).toBe("E:/drafts/avw-draft-test/materials/video/shot-001_copy.mp4");
+    expect(metaValues[1]!["file_Path"]).toBe("E:/clip/shot-002_v001_c01.mp4");
+
+    const tracks = content["tracks"] as { type: string; segments: unknown[] }[];
+    expect(tracks.map((t) => t.type)).toEqual(["mixed", "audio", "text"]);
+    expect(materials["audios"]).toHaveLength(1);
+    expect(materials["audios"]![0]!["name"]).toBe("theme.mp3");
+    expect(materials["texts"]).toHaveLength(2);
+    expect(tracks[2]!.segments).toHaveLength(2);
+  });
+
+  test("buildDraftPlan keepMissingGaps preserves planned duration offset for missing middle shot", async () => {
+    const projectRoot = await createContentProject();
+    await seedShot(projectRoot, "镜头-001", 1, "镜头1：开门。");
+    await seedShot(projectRoot, "镜头-002", 2, "镜头1：缺失占位。");
+    await seedShot(projectRoot, "镜头-003", 3, "镜头1：回望。");
+    await seedVideoRecord(projectRoot, "shot-001", "shot-001_v001_c01.mp4");
+    await seedVideoRecord(projectRoot, "shot-003", "shot-003_v001_c01.mp4");
+    await placeVideo(projectRoot, "shot-001", "shot-001_v001_c01.mp4", 2000);
+    await placeVideo(projectRoot, "shot-003", "shot-003_v001_c01.mp4", 3000);
+    await refreshRoughCutPlan(projectRoot);
+
+    const plan = await buildDraftPlan(projectRoot, "gap-test", { keepMissingGaps: true });
+    expect(plan.segments).toHaveLength(2);
+    expect(plan.segments[0]!.targetStartMicros).toBe(0);
+    expect(plan.segments[1]!.targetStartMicros).toBe(17_000_000);
+    expect(plan.totalDurationMicros).toBe(20_000_000);
   });
 });
 

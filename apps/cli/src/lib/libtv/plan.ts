@@ -78,6 +78,7 @@ export function renderPlan(plan: LibTvPlanWithStoryboards, projectUuid?: string)
     "",
     `视频：${plan.videos.length}`,
     ...plan.videos.map((item) => `- ${item.groupId}/${item.shotId} @ ${item.sourcePath}${item.modelKey ? ` model=${item.modelKey}` : ""}${videoSuffix(item)}`),
+    ...(plan.videos.length > 0 ? ["（执行模型以 project.config.yaml 的 libtv.video_model 为准，如未配置则回退 platforms.video.model 或平台默认）"] : []),
     "",
     `镜头组：${plan.groups.length > 0 ? plan.groups.join(", ") : "无"}`
   ];

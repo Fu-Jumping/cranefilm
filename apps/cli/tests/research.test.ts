@@ -353,6 +353,7 @@ describe("P1-5 & P1-6 & P2-4 回归：URL 严格校验、_inbox/projectRoot 软�
     });
     expect(firstRes.sourceId).toBe("SRC-0002");
     expect(firstRes.indexUpdated).toBe(true);
+    expect(renderResearchIngestSummary(firstRes)).toContain("- updated index: 00_前期研究/01_资料索引.md");
     const updatedIndex = await fs.readFile(indexPath, "utf8");
     expect(updatedIndex).toContain("\r\n");
     expect(updatedIndex.replace(/\r\n/gu, "")).not.toContain("\n");

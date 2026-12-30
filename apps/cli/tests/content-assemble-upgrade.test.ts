@@ -1482,4 +1482,231 @@ content:
     expect(gptImage2).toContain("gpt-image-2（LibTV 接口名 lib-image-2）");
     expect(gptImage2).toContain("model=gpt-image-2; lib-image-2; aspect=16:9");
   });
+
+  it("isolates single-entity Step 2 negative constraints from cross-entity mentions and deduplicates custom negative lists", async () => {
+    const projectRoot = await makeTempProject(DEFAULT_CONFIG);
+    await seedMinimalTree(projectRoot);
+
+    const fenrirImg = path.join(projectRoot, "02_世界设定/角色/芬里尔巨狼/fenrir-single.png");
+    await fs.ensureDir(path.dirname(fenrirImg));
+    await fs.writeFile(fenrirImg, "fake-png", "utf8");
+
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定/角色/探险者/00_探险者.md"),
+      [
+        "# 探险者",
+        "- ID：chr-a20000000000000000000001",
+        "- 主角色：是",
+        "- 三视图引用：@探险者三视图",
+        "- 关键道具：右手低垂手提 `@油灯道具图`。",
+        "- 画面中必须避免的内容（参考图已知瑕疵，透传至 Step 5 负面约束）：露出正脸、转头回望、鲜艳冲锋衣颜色。",
+        "",
+        "## 连续性规则",
+        "- 需要在 Step 3—Step 5 持续继承的细节：作为人类比例尺。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定/角色/芬里尔巨狼/00_芬里尔巨狼.md"),
+      [
+        "# 芬里尔巨狼",
+        "- ID：chr-a20000000000000000000002",
+        "- 主角色：是",
+        "- 三视图引用：@芬里尔巨狼三视图",
+        "- 画面中必须避免的内容（参考图已知瑕疵，透传至 Step 5 负面约束）：卡通狼脸、发光红眼、像普通哈士奇/小型宠物狼的比例、血腥伤口。",
+        "",
+        "## 连续性规则",
+        "- 需要在 Step 3—Step 5 持续继承的细节：必须与 `@极寒冰岩荒原场景图`、`@探险者三视图` 保持压倒性大小对比。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定/角色/耶梦加得尘世巨蟒/00_耶梦加得尘世巨蟒.md"),
+      [
+        "# 耶梦加得尘世巨蟒",
+        "- ID：chr-a20000000000000000000003",
+        "- 主角色：是",
+        "- 三视图引用：@耶梦加得尘世巨蟒三视图",
+        "- 画面中必须避免的内容（参考图已知瑕疵，透传至 Step 5 负面约束）：长出龙翼或四肢、像玩具一样把整条蛇打结塞进小水池。",
+        "",
+        "## 连续性规则",
+        "- 需要在 Step 3—Step 5 持续继承的细节：必须借助海面浪墙高度和前景 `@探险者三视图` 衬托体量。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定/角色/树根黑龙尼德霍格/00_树根黑龙尼德霍格.md"),
+      [
+        "# 树根黑龙尼德霍格",
+        "- ID：chr-a20000000000000000000005",
+        "- 主角色：是",
+        "- 三视图引用：@树根黑龙尼德霍格三视图",
+        "- 画面中必须避免的内容（参考图已知瑕疵，透传至 Step 5 负面约束）：喷火特效、亮红岩浆、西式肥胖卡通飞龙。",
+        "",
+        "## 连续性规则",
+        "- 需要在 Step 3—Step 5 持续继承的细节：必须借助树根墙与前景 `@探险者三视图` 营造尺度感。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定/道具/油灯/00_油灯.md"),
+      [
+        "# 油灯",
+        "- ID：prop-a20000000000000000000001",
+        "- 需要道具图：是",
+        "- 道具图引用：@油灯道具图",
+        "- 画面中必须避免的内容（参考图已知瑕疵，透传至 Step 5 负面约束）：现代LED手电筒、强光光束。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定/场景/极寒冰岩荒原/00_极寒冰岩荒原.md"),
+      [
+        "# 极寒冰岩荒原",
+        "- ID：scn-a20000000000000000000001",
+        "- 需要场景图：是",
+        "- 场景图引用：@极寒冰岩荒原场景图",
+        "- 画面中必须避免的内容（参考图已知瑕疵，透传至 Step 5 负面约束）：晴朗蔚蓝天空、现代建筑。"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定/风格/暗调史诗写实纪录片/00_暗调史诗写实纪录片.md"),
+      [
+        "# 暗调史诗写实纪录片",
+        "- ID：sty-a10000000000000000000001",
+        "- 风格图引用：@暗调史诗写实纪录片风格图",
+        "- 画面中必须避免的内容（透传至 Step 4/5 负面约束）：卡通感、动漫渲染、赛博朋克霓虹。"
+      ].join("\n"),
+      "utf8"
+    );
+
+    const groupDir = path.join(projectRoot, "03_分镜与镜头", "场-001", "镜头组-001");
+    const shot1Dir = path.join(groupDir, "镜头-001_芬里尔巨狼");
+    const shot2Dir = path.join(groupDir, "镜头-002_原画微动");
+    await fs.ensureDir(shot1Dir);
+    await fs.ensureDir(shot2Dir);
+    await fs.writeFile(
+      path.join(shot1Dir, "00_镜头-001.md"),
+      [
+        "# 镜头-001：芬里尔巨狼",
+        "- 观看顺序：1",
+        "- 目标时长：8 秒",
+        "<!-- avw:manual:start name=视频提示词前段 -->",
+        "参考 @芬里尔巨狼三视图、@探险者三视图、@油灯道具图、@极寒冰岩荒原场景图、@暗调史诗写实纪录片风格图。",
+        "<!-- avw:manual:end name=视频提示词前段 -->",
+        "<!-- avw:manual:start name=整镜介绍 -->",
+        "巨狼伏卧荒原。",
+        "<!-- avw:manual:end name=整镜介绍 -->",
+        "<!-- avw:auto:start name=镜头段拼装 -->",
+        "<!-- avw:auto:end name=镜头段拼装 -->",
+        "<!-- avw:manual:start name=视频提示词后段 -->",
+        "无配乐、无字幕。",
+        "<!-- avw:manual:end name=视频提示词后段 -->",
+        "<!-- avw:manual:start name=自定义负面约束 -->",
+        "- 卡通感、动漫渲染、发光红眼、血腥伤口",
+        "<!-- avw:manual:end name=自定义负面约束 -->"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shot1Dir, "分镜-01.md"),
+      [
+        "# 分镜-01：芬里尔巨狼",
+        "## 一、本段正文（画面与动作）",
+        "- **画面与动作**：巨狼伏于冰岩。",
+        "## 二、关键帧",
+        "#### 关键帧 01",
+        "- 对应分镜：1",
+        "- 关键时刻：稳态定格。",
+        "```text",
+        "参考 @芬里尔巨狼三视图、@探险者三视图、@油灯道具图、@极寒冰岩荒原场景图、@暗调史诗写实纪录片风格图。",
+        "```",
+        "## 三、视频提示词片段",
+        "```text",
+        "镜头1：参考 @芬里尔巨狼三视图，微风拂雪。无配乐、无字幕。",
+        "```"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shot2Dir, "00_镜头-002.md"),
+      [
+        "# 镜头-002：原画微动",
+        "- 观看顺序：2",
+        "- 目标时长：5 秒",
+        "<!-- avw:manual:start name=视频提示词前段 -->",
+        "古画缓慢微推。",
+        "<!-- avw:manual:end name=视频提示词前段 -->",
+        "<!-- avw:manual:start name=整镜介绍 -->",
+        "古画微动。",
+        "<!-- avw:manual:end name=整镜介绍 -->",
+        "<!-- avw:auto:start name=镜头段拼装 -->",
+        "<!-- avw:auto:end name=镜头段拼装 -->",
+        "<!-- avw:manual:start name=视频提示词后段 -->",
+        "无配乐、无字幕。",
+        "<!-- avw:manual:end name=视频提示词后段 -->",
+        "<!-- avw:manual:start name=自定义负面约束 -->",
+        "- 严禁改变原画构图、画风、笔触和主体造型；不要剧烈切镜或镜头旋转。",
+        "<!-- avw:manual:end name=自定义负面约束 -->"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shot2Dir, "分镜-01.md"),
+      [
+        "# 分镜-01：原画微动",
+        "## 一、本段正文（画面与动作）",
+        "- **画面与动作**：水波轻荡。",
+        "## 二、关键帧",
+        "（无）",
+        "## 三、视频提示词片段",
+        "```text",
+        "镜头1：水波轻荡，无配乐、无字幕。",
+        "```"
+      ].join("\n"),
+      "utf8"
+    );
+
+    const index = await loadMaterialIndex(projectRoot);
+    // Single-image auto-binding for Fenrir succeeds despite @探险者三视图 mention in ## 连续性规则
+    expect(index.tokenFilePaths?.get("@芬里尔巨狼三视图")).toBe(
+      "02_世界设定/角色/芬里尔巨狼/fenrir-single.png"
+    );
+    expect(index.tokenFilePaths?.get("@探险者三视图")).toBeUndefined();
+    // No cross-entity negative defect bleed onto @探险者三视图 or @油灯道具图
+    const explorerDefects = index.step2AssetDefects?.get("@探险者三视图") ?? [];
+    expect(explorerDefects).toContain("露出正脸");
+    expect(explorerDefects).not.toContain("喷火特效");
+    expect(explorerDefects).not.toContain("发光红眼");
+    expect(explorerDefects).not.toContain("长出龙翼或四肢");
+    const lampDefects = index.step2AssetDefects?.get("@油灯道具图") ?? [];
+    expect(lampDefects).toContain("现代LED手电筒");
+    expect(lampDefects).not.toContain("露出正脸");
+
+    const assembled = await assembleContentTree(projectRoot, { force: true, skipBackup: true });
+    expect(assembled.ok).toBe(true);
+    const sheet = await fs.readFile(path.join(projectRoot, "05_视频生成/00_视频发片提示词总单.md"), "utf8");
+    const shot1 = dispatchSection(sheet, "shot-001");
+    const shot1NegMatch = shot1.match(/#### 负面约束\r?\n([\s\S]*?)\r?\n#### 平台执行设置/u);
+    expect(shot1NegMatch).not.toBeNull();
+    const shot1Neg = shot1NegMatch![1]!;
+    expect(shot1Neg).toContain("发光红眼");
+    expect(shot1Neg).toContain("露出正脸");
+    expect(shot1Neg).toContain("现代LED手电筒");
+    expect(shot1Neg).toContain("赛博朋克霓虹");
+    expect(shot1Neg).not.toContain("喷火特效");
+    expect(shot1Neg).not.toContain("亮红岩浆");
+    expect(shot1Neg).not.toContain("西式肥胖卡通飞龙");
+    expect(shot1Neg).not.toContain("长出龙翼或四肢");
+    expect(shot1Neg).not.toContain("像玩具一样把整条蛇打结塞进小水池");
+    for (const term of ["卡通感", "动漫渲染", "发光红眼", "血腥伤口"]) {
+      const count = shot1Neg.split(term).length - 1;
+      expect(count, `expected "${term}" exactly once in shot-001 negatives`).toBe(1);
+    }
+
+    const shot2 = dispatchSection(sheet, "shot-002");
+    expect(shot2).toContain("- 严禁改变原画构图、画风、笔触和主体造型；不要剧烈切镜或镜头旋转");
+    expect(shot2).not.toContain("- 排除：画风");
+  });
 });

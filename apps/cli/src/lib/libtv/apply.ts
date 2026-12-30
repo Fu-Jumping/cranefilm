@@ -861,6 +861,35 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         actions.push(`缺少锚点本地文件 ${anchor.token}`);
         continue;
       }
+      const hash = fileSha256(anchor.localPath);
+      const canonicalLocalPath = (p: string): string => {
+        const resolved = path.resolve(p);
+        return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+      };
+      const anchorCanonicalPath = canonicalLocalPath(anchor.localPath);
+      const existingByHash = state.anchors.find(
+        (candidate) =>
+          candidate.fileSha256 === hash &&
+          Boolean(candidate.nodeId?.trim()) &&
+          Boolean(candidate.localPath) &&
+          canonicalLocalPath(candidate.localPath!) === anchorCanonicalPath
+      );
+      if (existingByHash) {
+        const reusedAnchor: LibTvAnchorState = {
+          ...anchor,
+          nodeId: existingByHash.nodeId,
+          fileSha256: hash,
+          uploadedAt: new Date().toISOString(),
+          localPath: anchor.localPath,
+          cdnUrl: existingByHash.cdnUrl,
+          finalNodeId: existingByHash.finalNodeId,
+          reviewDecision: existingByHash.reviewDecision
+        };
+        upsertInMemoryAnchor(state, reusedAnchor);
+        await upsertAnchorLocked(projectRoot, binding.projectUuid, reusedAnchor);
+        actions.push(`复用同内容锚点节点（SHA-256 一致）${anchor.token} -> ${existingByHash.nodeId}`);
+        continue;
+      }
       const node = await backend.uploadAsset({
         projectUuid: binding.projectUuid,
         nodeName: displayNameForAnchor(anchor.token),
@@ -868,7 +897,6 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         kind: anchor.kind === "character-triview" ? "image" : "image",
         groupNodeKey: anchorGroupNodeKey ?? "锚点素材"
       });
-      const hash = fileSha256(anchor.localPath);
       const uploadedNodeKey = (node.node?.nodeKey ?? node.nodeKey ?? "").trim();
       if (!uploadedNodeKey) {
         throw new CliUserError(`锚点上传失败：平台未返回有效节点 ID (${anchor.token})`);
@@ -966,13 +994,13 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         ];
         if (missingAnchorTokens.length > 0) {
           const message = `关键帧缺少已上传锚点节点：${missingAnchorTokens.join(", ")}；请先执行 libtv apply --only anchors 完成参考图上传后再生成`;
-          keyframeSummary.skipped += 1;
+          keyframeSummary.failed += 1;
           keyframeSummary.failures.push({
             id: key,
             reason: "missing-anchor-nodes",
             message
           });
-          actions.push(`跳过关键帧 ${key}：${message}`);
+          actions.push(`拦截关键帧 ${key}：${message}`);
           continue;
         }
       }

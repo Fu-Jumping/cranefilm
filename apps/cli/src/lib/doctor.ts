@@ -870,7 +870,7 @@ export async function checkProjectFreshness(
     });
   };
 
-  // 1) Step 1 同级与 Step 0 简报只以 Step 1《剧本.md》为上游，绝不把 Step 2 设定反向判为 Step 1 上游。
+  // 1) Step 1 同级文档仅以 Step 1《剧本.md》为上游；Step 0《04_创作简报.md》是剧本上游，绝不反向判为下游。
   if (scriptSource) {
     const scriptDownstreamRelPaths: Array<{ relPath: string; suggestion: string }> = [
       {
@@ -880,10 +880,6 @@ export async function checkProjectFreshness(
       {
         relPath: normalizePosix(path.posix.join(STEP_DIR_BY_NUMBER[1], DECISION_LOG_FILE)),
         suggestion: "核对并补充 00_决策记录.md，确保关键剧本变更已留痕"
-      },
-      {
-        relPath: normalizePosix(path.posix.join(STEP_DIR_BY_NUMBER[0], "04_创作简报.md")),
-        suggestion: "核对 04_创作简报.md 是否需要与最新剧本结论同步"
       }
     ];
 

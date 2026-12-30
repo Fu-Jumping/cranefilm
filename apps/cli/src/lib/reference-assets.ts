@@ -49,7 +49,7 @@ interface MarkdownSection {
   body: string;
 }
 
-const referenceAssetPattern = /@([^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?)(三视图|场景图|道具图|风格图|参考图|衔接帧)/gu;
+const referenceAssetPattern = /@([^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?)(三视图|场景图|道具图|风格图|参考图|背影图|比例尺图|设定图|衔接帧)/gu;
 const entityRefPattern = /\[@([^\]\r\n]+?)\]\(ref:([A-Za-z0-9_-]+)\)/gu;
 const levelOneHeadingPattern = /^#\s+(.+?)\s*#*\s*$/u;
 const singleEntityRelPathPattern = /^02_世界设定\/(?:角色|场景|道具|风格)\/[^/]+\//u;
@@ -66,6 +66,10 @@ const specialScenePattern = /^\s*[-*]?\s*\*{0,2}(?:需要场景(?:设定)?图|�
 const specialPropPattern = /^\s*[-*]?\s*\*{0,2}(?:需要道具(?:设定|参考)?图|核心道具|关键道具)\*{0,2}\s*[：:]\s*\*{0,2}是\*{0,2}\s*$/mu;
 const illustrativePlaceholderNamePattern =
   /^(?:x+|X+|某+|名称|示例[^\s]*|(?:角色|场景|道具|风格|参考|衔接|衔接帧)示例|角色名(?:_.*)?|场景名(?:_.*)?|道具名(?:_.*)?|参考名(?:_.*)?|衔接名(?:_.*)?|衔接帧名(?:_.*)?|角色|场景|道具|参考|衔接|衔接帧)$/u;
+
+export function isIllustrativePlaceholderAssetName(name: string): boolean {
+  return illustrativePlaceholderNamePattern.test(name);
+}
 
 /** 解包行内反引号里的 `@...` 标记（兼容 Step 2 官方模板 `` `@角色名_日常装束三视图` `` 与单反引号写法）。 */
 export function unwrapInlineCodeAtTokens(text: string): string {
@@ -268,6 +272,9 @@ function classifyReferenceAssetKind(
     if (options?.step === 5 && transitionFrameNameHintPattern.test(name)) return "transition-frame";
     return "reference-image";
   }
+  if (suffix === "背影图" || suffix === "比例尺图" || suffix === "设定图") {
+    return "reference-image";
+  }
   return "prop-image";
 }
 
@@ -331,7 +338,7 @@ const ENTITY_CATEGORY_DEFAULT_SUFFIX: Partial<Record<EntityRefCategory, string>>
   style: "风格图"
 };
 
-const REFERENCE_ASSET_SUFFIX_END_PATTERN = /(?:三视图|场景图|道具图|风格图|参考图|衔接帧)$/u;
+const REFERENCE_ASSET_SUFFIX_END_PATTERN = /(?:三视图|场景图|道具图|风格图|参考图|背影图|比例尺图|设定图|衔接帧)$/u;
 
 /**
  * 合并参考资产列表时，若同一主体与类别已存在带后缀的规范引用（如 `@老陈三视图`），
@@ -533,7 +540,7 @@ export function declaredReferenceAssetTokens(
       (token.kind === "prop-image" ||
         token.kind === "style-image" ||
         token.kind === "transition-frame" ||
-        token.token.endsWith("参考图")) &&
+        token.kind === "reference-image") &&
       !illustrativePlaceholderNamePattern.test(token.name)
     ) {
       declared.push(token);

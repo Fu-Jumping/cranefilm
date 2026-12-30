@@ -63,6 +63,7 @@ export interface ExtendedCreateProjectOptions extends CreateProjectOptions {
   profile?: WorkflowProfile;
   keyframeMode?: KeyframeMode;
   aspectRatio?: string;
+  singleFileShot?: boolean;
 }
 
 function normalizeStartFrom(startFrom: StartFromMode | undefined): StartFromMode {
@@ -92,13 +93,14 @@ async function seedProjectDirectories(
   projectRoot: string,
   startFrom: StartFromMode,
   pack: string,
-  profile: WorkflowProfile = DEFAULT_WORKFLOW_PROFILE
+  profile: WorkflowProfile = DEFAULT_WORKFLOW_PROFILE,
+  imagePlatform: ProjectConfig["platforms"]["image"]["default"] = "none"
 ): Promise<void> {
   const config: ProjectConfig = {
-    pack: "official-ai-video",
+    pack,
     ide: "codex",
     platforms: {
-      image: { default: "openai" },
+      image: { default: imagePlatform },
       video: { default: DEFAULT_VIDEO_PLATFORM }
     },
     workflow: {
@@ -223,7 +225,8 @@ async function writeProjectConfig(projectRoot: string, options: ExtendedCreatePr
         enabled: true
       },
       ...(options.keyframeMode ? { keyframe_mode: options.keyframeMode } : {}),
-      ...(options.profile ? { profile: options.profile } : {})
+      ...(options.profile ? { profile: options.profile } : {}),
+      ...(options.singleFileShot ? { single_file_shot: true } : {})
     },
     content: {
       format_version: CONTENT_FORMAT_VERSION
@@ -443,7 +446,7 @@ export async function createProject(options: ExtendedCreateProjectOptions): Prom
   try {
     await fs.ensureDir(stagedProjectRoot);
     await seedStarterFiles(repoRoot, stagedProjectRoot, packName);
-    await seedProjectDirectories(repoRoot, stagedProjectRoot, startFrom, packName, profile);
+    await seedProjectDirectories(repoRoot, stagedProjectRoot, startFrom, packName, profile, options.imagePlatform);
     await writeProjectConfig(stagedProjectRoot, { ...options, pack: packName });
     // 内容树骨架播种完之后立刻整理一次：刷两张总表的自动区块，并生成
     // 02_世界设定/00_设定总表.md、04_关键帧生成/00_图片发片提示词总单.md 与 05_视频生成/00_视频发片提示词总单.md。
