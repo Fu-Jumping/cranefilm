@@ -46,10 +46,10 @@ description: 用于生成面向项目默认图片平台的中文图片提示词�
 - 中文正文和可复制提示词都必须独立重建同一稳定画面，并以 `避免:` 或 `避免：` 收尾；正向正文不写罗盘方位词、元语言或反向否定句（“不再有/没有任何”等）。
 - 不使用内部代号、心理词、导演解释、上下文依赖或多状态混写；窄款式词留在 Step 2 绑定层，此处与参考图保持大门类一致。
 - 主角色参考统一写成 `@角色名三视图`（多装束 `@角色名_装束三视图`），特殊场景参考写成 `@场景名场景图`（多机位 `@场景名_机位场景图`），关键道具写成 `@道具名道具图`（多态 `@道具名_状态道具图`），风格参考按需写成 `@风格名风格图`；`03_分镜与镜头/` 关键帧源文件中若含 V6 双向实体引用 `[@显示名](ref:实体编号)`，修改文案时**严禁剥离 `(ref:...)` 稳定编号**（`content assemble` 生成 Step 4 总单可复制提示词时会自动去除 `(ref:...)` 包装）。
-- Step 3 声明的必带参考资产必须同时出现在 `中文完整版本` 和 `可复制提示词` 中。
+- Step 3 声明的必带参考资产必须出现在 `中文完整版本` 与参考素材栏；中文生图平台同时须出现在 `可复制提示词` 中，Midjourney 项目的英文 `可复制提示词` 保持纯英文可直接复制投喂，不再要求内嵌中文 `@` 标签（执行时按图生图或 `--oref` 映射）。
 - 识别参考不等于构图约束：@xx三视图 / @xx场景图 / @xx道具图 默认用于认人物、服装、空间与器物；需要复刻构图或机位时，必须显式写清构图要求。
 - 默认图片平台为 midjourney 时，正式发片区块额外包含 `## 平台执行参数`（平台、`--v 8.2`、`--ar` 按项目 `aspect_ratio`、`--style raw`、风格方向、可选 `stylize` 仅在配置 `platforms.image.stylize` 时输出、参考资产上传方式、负面约束执行方式）。
-- midjourney 项目在 `keyframe_mode: on_demand` 下标注“画布对话自生 / 按需占位”的帧免除 MJ 英文与 180 字硬校验；正式填写时中文完整版本须 ≥180 字（去避免段），风格方向不写死（默认实拍电影感，可按画面风格切换插画、水墨、像素、动漫等），可复制提示词写成英文，7 要素 + 参数行，正文 ≤1024 字符；避免段只写单词级否定。
+- midjourney 项目在 `keyframe_mode: on_demand` 下标注“画布对话自生 / 按需占位”的帧免除 MJ 英文与 180 字硬校验；正式填写时中文完整版本须 ≥180 字（去避免段）并携带必带 `@` 引用标签，风格方向不写死（默认实拍电影感，可按画面风格切换插画、水墨、像素、动漫等），可复制提示词写成纯英文（不要求内嵌中文 `@` 标签），7 要素 + 参数行，正文 ≤1024 字符；避免段只写单词级否定。
 - 平台事实以当前 IDE 运行镜像的 `indexes/platform-midjourney-v82.md`（母包源路径 `packs/official-ai-video/workflow/indexes/platform-midjourney-v82.md`）为准。
 - 默认图片平台为 gpt-image-2 时，正式发片区块同样包含 `## 平台执行参数`，须含 `平台：gpt-image-2` 与 `LibTV 模型：lib-image-2`（平台经 LibTV 执行）；可复制提示词保持中文自然语言，不使用 Midjourney 参数；`nanobanana` / `gpt-image` / `libtv` / `none` 按配置参数块输出。启用精修分支时可选追加 `## 精修配置` 与 `## 精修负面约束`。
 - 默认图片平台为 `dreamina` 时，正式区块包含 `## 平台执行参数` 并显式标明 `dreamina`（不要求 LibTV 专属字段），`可复制提示词` 写中文自然语言、不使用 Midjourney 参数；非桌面通过 `dreamina-canvas`（支持 `t2i` / `i2i`，如 Seedream 5.5 / Seedream 5.0 Lite 等，具体以 `model ls --type image` 实时结果为准）执行时，先用纯本地零额度命令 `cranefilm dreamina status|lookup-upload`（或只读 MCP `get_dreamina_status`）查共享 `.cranefilm/dreamina-bindings.json`，将 Step 2 参考图上传挂节点后用 `dreamina record-upload` 登记并用 `--ref node:<id>` / 执行期 `{{node:<id>}}` 关联（节点 ID 不写回事实源），严格走只读报价（`node quote` 或退出码 `10`）获用户明确同意后再生成，终态下载后用 `cranefilm media ingest --project <项目路径> --target 镜头-NNN/关键帧-NN --file <文件>`（可附 `--platform`/`--model`/`--prompt`/`--note`/`--source-url` 留痕；批量导入用 `media import-batch --skip-duplicates`）收编进对称三级目录 `04_关键帧生成/<场目录>/<镜头组目录>/<镜头目录>/`（无 `_媒体/`）与 `素材记录/`，并交用户审核选片。

@@ -52,6 +52,8 @@ import {
 } from "./markdown-fence.js";
 import { primaryMediaCandidate } from "./media-human-state.js";
 import {
+  canonicalMediaObjectId,
+  canonicalMediaPurpose,
   deriveProcessMediaDirectory,
   describeMediaCandidateState,
   listMediaRecords,
@@ -342,9 +344,39 @@ export function inspectAutoBlockDrift(body: string): AutoBlockDriftState {
 const UNHASHED_AUTO_BLOCK_PLACEHOLDER_PATTERN =
   /^[（(](?:待刷新|待拼装|待整理|自动生成|分镜视频提示词片段还没写齐[^）)\n]*|暂无分镜[^）)\n]*)[）)]$/u;
 
+/** 判断去掉空白、围栏行与表格表头/分隔行后，是否仍只剩带 `<...>` 的官方模板占位行。 */
+function isUnhashedAutoBlockTemplateSkeleton(body: string): boolean {
+  const lines = stripTrailingNewlines(body)
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^[ ]{0,3}(?:`{3,}|~{3,})[^\n]*$/u.test(line));
+  if (lines.length === 0) return false;
+  const nonTableHeaderLines: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const next = lines[i + 1];
+    if (line.startsWith("|") && next && /^\|[\s:|-]+\|?$/u.test(next)) {
+      i += 1;
+      continue;
+    }
+    if (/^\|[\s:|-]+\|?$/u.test(line)) {
+      continue;
+    }
+    nonTableHeaderLines.push(line);
+  }
+  return (
+    nonTableHeaderLines.length > 0 &&
+    nonTableHeaderLines.every((line) => /<[^<>\r\n]+>/u.test(line))
+  );
+}
+
 function isUnhashedAutoBlockPlaceholder(body: string): boolean {
   const trimmed = stripTrailingNewlines(body).trim();
-  return trimmed.length === 0 || UNHASHED_AUTO_BLOCK_PLACEHOLDER_PATTERN.test(trimmed);
+  return (
+    trimmed.length === 0 ||
+    UNHASHED_AUTO_BLOCK_PLACEHOLDER_PATTERN.test(trimmed) ||
+    isUnhashedAutoBlockTemplateSkeleton(trimmed)
+  );
 }
 
 /**
@@ -1306,7 +1338,45 @@ function recordState(record: MediaRecord | undefined): string | null {
   if (!record) return null;
   // 与镜头页／素材页四态同口径：当前选用按文件名匹配候选，而不是拿候选编号去比。
   const candidate = primaryMediaCandidate(record);
-  return candidate ? describeMediaCandidateState(candidate) : null;
+  if (candidate) return describeMediaCandidateState(candidate);
+  // 未选定但已有已下载的非拒用候选时，如实显示其状态（避免上方预览图与下方「未生成」自相矛盾）。
+  const latestDownloaded = record.candidates
+    .filter((entry) => entry.downloadStatus === "downloaded" && entry.reviewStatus !== "rejected")
+    .sort((left, right) => right.version - left.version || right.candidate - left.candidate)[0];
+  return latestDownloaded ? describeMediaCandidateState(latestDownloaded) : null;
+}
+
+export interface ApprovedLocalKeyframe {
+  keyframeId: string;
+  relPath: string;
+  absPath: string;
+}
+
+/**
+ * 列出指定镜头在素材记录中已人工审过且选用、且本地文件真实可读的关键帧（不依赖 Step 4 是否有生图提示词）。
+ */
+export function findApprovedLocalKeyframesForShot(
+  projectRoot: string,
+  index: MaterialIndex,
+  shotId: string
+): ApprovedLocalKeyframe[] {
+  const canonicalShotId = canonicalMediaObjectId(shotId);
+  const found = new Map<string, ApprovedLocalKeyframe>();
+  for (const [canonicalKey, record] of index.canonicalRecords) {
+    if (record.identity.category !== "keyframe") continue;
+    if (canonicalMediaObjectId(record.identity.objectId) !== canonicalShotId) continue;
+    const primary = primaryMediaCandidate(record);
+    if (!primary || primary.reviewStatus !== "accepted" || primary.downloadStatus !== "downloaded") continue;
+    const relPath = index.previewPaths.get(canonicalKey);
+    if (!relPath) continue;
+    const absPath = path.join(projectRoot, ...relPath.split("/"));
+    if (!fs.existsSync(absPath)) continue;
+    const keyframeId = canonicalMediaPurpose("keyframe", record.identity.purpose);
+    if (!found.has(keyframeId)) {
+      found.set(keyframeId, { keyframeId, relPath, absPath });
+    }
+  }
+  return [...found.values()].sort((left, right) => compareDeterministic(left.keyframeId, right.keyframeId));
 }
 
 export function keyframeStatusText(index: MaterialIndex, shot: ContentTreeShot, keyframeId: string): string {
@@ -1879,13 +1949,21 @@ export function buildCanvasExecutionCard(
       ? shotOverride.deletedKeyframeIds.filter((id): id is string => typeof id === "string")
       : []
   );
+  const seenKeyframeIds = new Set<string>();
   if (!skipAllKeyframes) {
     for (const storyboard of shot.storyboards) {
       for (const keyframe of storyboard.document.keyframes) {
         if (deletedKeyframeIds.has(keyframe.id)) continue;
+        seenKeyframeIds.add(keyframe.id);
         slotIndex += 1;
         const kfToken = `${shotLabel(shot)} 关键帧 ${keyframeLabel(keyframe.id)}`;
-        const isSelfGen = isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
+        const canonicalKey = mediaIdentityCanonicalKey({
+          category: "keyframe",
+          objectId: shot.shotId,
+          purpose: keyframe.id
+        });
+        const localFilePath = index.previewPaths.get(canonicalKey);
+        const isSelfGen = !localFilePath && isCanvasSelfGenKeyframe(shot, storyboard, keyframe);
         if (isSelfGen) {
           selfGenKeyframeNotes.push(
             `${kfToken}（对应分镜 ${String(keyframe.mappedSegment ?? storyboard.document.storyboardNumber)}）：由画布对话直接生成 — ${(keyframe.moment ?? "").replace(/\s+/gu, " ").trim()}`
@@ -1895,10 +1973,37 @@ export function buildCanvasExecutionCard(
           index: slotIndex,
           mixedPlaceholder: `{{Mixed ${String(slotIndex)}}}`,
           token: kfToken,
+          ...(localFilePath ? { filePath: localFilePath } : {}),
           ...(isSelfGen ? { pendingNote: "画布对话直接生成起始帧" } : {}),
           isKeyframe: true
         });
       }
+    }
+    // 数据驱动：0 声明关键帧（如跳过 Step 4）或补帧的镜头，若素材记录已有人工审过选用的本地关键帧，自动挂入上传槽位。
+    const canonicalShotId = canonicalMediaObjectId(shot.shotId);
+    const localApprovedExtras: Array<{ keyframeId: string; filePath: string }> = [];
+    for (const [canonicalKey, record] of index.canonicalRecords) {
+      if (record.identity.category !== "keyframe") continue;
+      if (canonicalMediaObjectId(record.identity.objectId) !== canonicalShotId) continue;
+      const primary = primaryMediaCandidate(record);
+      if (!primary || primary.reviewStatus !== "accepted" || primary.downloadStatus !== "downloaded") continue;
+      const keyframeId = canonicalMediaPurpose("keyframe", record.identity.purpose);
+      if (seenKeyframeIds.has(keyframeId) || deletedKeyframeIds.has(keyframeId)) continue;
+      const filePath = index.previewPaths.get(canonicalKey);
+      if (!filePath) continue;
+      localApprovedExtras.push({ keyframeId, filePath });
+    }
+    localApprovedExtras.sort((left, right) => compareDeterministic(left.keyframeId, right.keyframeId));
+    for (const extra of localApprovedExtras) {
+      seenKeyframeIds.add(extra.keyframeId);
+      slotIndex += 1;
+      uploadSlots.push({
+        index: slotIndex,
+        mixedPlaceholder: `{{Mixed ${String(slotIndex)}}}`,
+        token: `${shotLabel(shot)} 关键帧 ${keyframeLabel(extra.keyframeId)}`,
+        filePath: extra.filePath,
+        isKeyframe: true
+      });
     }
   }
 
@@ -4376,6 +4481,7 @@ export async function assembleContentTree(projectRoot: string, options: Assemble
     (issue.code === "invalid-keyframe-mapping" && issue.message.includes("重复使用")) ||
     (issue.code === "content-identity-invalid" && issue.message.includes("关键帧声明争用")) ||
     issue.code === "shot-duration-exceeded" ||
+    issue.code === "content-summary-manual-drift" ||
     isVideoPromptAssemblyIssue(issue) ||
     isDuplicateIdentityIssue(issue);
 

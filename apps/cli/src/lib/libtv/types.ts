@@ -236,6 +236,12 @@ export interface LibTvKeyframeRef {
   status?: "planned" | "pending-approval" | "approved" | "generated" | "failed";
 }
 
+export interface LibTvLocalKeyframe {
+  keyframeId: string;
+  localPath: string;
+  relPath: string;
+}
+
 export interface LibTvVideoRef {
   groupId: string;
   shotId: string;
@@ -243,6 +249,7 @@ export interface LibTvVideoRef {
   prompt: string;
   referenceTokens: string[];
   keyframePaths: string[];
+  localKeyframes?: LibTvLocalKeyframe[];
   modelKey?: string;
   orderTokens?: string[];
   params?: Record<string, unknown>;
@@ -332,6 +339,8 @@ export interface LibTvKeyframeState extends Omit<LibTvKeyframeRef, "status"> {
   /** 最近一次发单使用的确定性请求幂等键，便于排查与审计。 */
   lastRequestId?: string;
   attempts?: number;
+  /** 本地已审选用关键帧直传时的文件 SHA-256（变更时重新上传，0 额度）。 */
+  fileSha256?: string;
 }
 
 export interface LibTvVideoState extends Omit<LibTvVideoRef, "status"> {

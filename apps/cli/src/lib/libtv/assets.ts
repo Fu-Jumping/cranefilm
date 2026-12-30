@@ -11,6 +11,7 @@ import {
 import { buildContentTree, unwrapFencedBlock, type ContentTreeStoryboard } from "../content-tree.js";
 import {
   buildCanvasExecutionCard,
+  findApprovedLocalKeyframesForShot,
   isManualPromptOverrideActive,
   loadMaterialIndex,
   readShotOverridesForAssemble,
@@ -131,6 +132,7 @@ const DEFAULT_VIDEO_MODEL_MAP: Record<string, string> = {
 
 export async function resolveLibtvImageModel(projectRoot: string): Promise<string | undefined> {
   const { config } = await readProjectConfig(projectRoot);
+  if (config?.platforms.image.default === "none") return undefined;
   if (config?.libtv?.image_model) return config.libtv.image_model;
   const platform = config?.platforms.image.default;
   return platform ? (DEFAULT_IMAGE_MODEL_MAP[platform] ?? DEFAULT_LIBTV_IMAGE_MODEL) : undefined;
@@ -444,6 +446,17 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function isOnDemandPlaceholderKeyframe(
+  storyboard: ContentTreeStoryboard,
+  keyframe: ContentTreeStoryboard["document"]["keyframes"][number]
+): boolean {
+  if (isPlaceholderKeyframePromptText(keyframe.copyablePrompt ?? keyframe.prompt)) {
+    return true;
+  }
+  const combined = `${keyframe.moment ?? ""}\n${keyframe.raw}\n${keyframe.copyablePrompt ?? ""}\n${keyframe.prompt ?? ""}\n${storyboard.document.keyframeSection}`;
+  return /(?:尚未写|画布.*自生|画布对话(?:直接)?生成|画面锚点|按需)/u.test(combined);
+}
+
 export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyframeRef[]> {
   const [tree, overridesFile, materialIndex, defaultModelKey, configResult] = await Promise.all([
     buildContentTree(projectRoot),
@@ -460,6 +473,8 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
   for (const shot of tree.shots) {
     const shotOverride = overrides[shot.shotId];
     if (shotOverride?.skipKeyframes === true) continue;
+    const approvedLocalKeyframes = findApprovedLocalKeyframesForShot(projectRoot, materialIndex, shot.shotId);
+    const approvedLocalIds = new Set(approvedLocalKeyframes.map((item) => item.keyframeId));
     const deletedIds = new Set(
       Array.isArray(shotOverride?.deletedKeyframeIds)
         ? shotOverride.deletedKeyframeIds.filter((item): item is string => typeof item === "string")
@@ -498,6 +513,15 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
         seenKeyframeIds.add(keyframe.id);
         const kfOverride = overrideKeyframes.get(keyframe.id);
         const useManual = isManualPromptOverrideActive(kfOverride);
+        const hasExplicitOverrideModel = typeof kfOverride?.model === "string" && kfOverride.model.trim().length > 0;
+        // 数据驱动：该帧已有本地已审选用的成品图时，跳过付费生图，由视频阶段零额度直传复用。
+        if (approvedLocalIds.has(keyframe.id)) {
+          continue;
+        }
+        // on_demand 占位帧不排入付费生图任务；skip / image=none 残留无本地图的关键帧仍保留 D63 校验与无模型拦截。
+        if (!useManual && keyframeMode === "on_demand" && isOnDemandPlaceholderKeyframe(storyboard, keyframe)) {
+          continue;
+        }
         const rawPrompt = useManual
           ? kfOverride!.manualPrompt!
           : (keyframe.copyablePrompt ?? keyframe.prompt ?? "");
@@ -518,7 +542,7 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
           sourcePath: storyboard.relPath,
           prompt,
           referenceTokens: tokens.map((token) => token.token),
-          modelKey: typeof kfOverride?.model === "string" && kfOverride.model.trim() ? kfOverride.model.trim() : defaultModelKey,
+          modelKey: hasExplicitOverrideModel ? kfOverride!.model!.trim() : defaultModelKey,
           params: isPlainRecord(kfOverride?.params) ? kfOverride.params : imageSettings,
           status: "planned"
         });
@@ -528,6 +552,8 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
     const fallbackShotTokens = shotReferenceAssets(shot, materialIndex);
     for (const [kfId, kfOverride] of overrideKeyframes.entries()) {
       if (seenKeyframeIds.has(kfId) || deletedIds.has(kfId)) continue;
+      if (approvedLocalIds.has(kfId)) continue;
+      const hasExplicitOverrideModel = typeof kfOverride.model === "string" && kfOverride.model.trim().length > 0;
       if (!isManualPromptOverrideActive(kfOverride)) continue;
       const rawManualPrompt = kfOverride.manualPrompt!.trim();
       if (!rawManualPrompt) continue;
@@ -545,7 +571,7 @@ export async function buildKeyframeRefs(projectRoot: string): Promise<LibTvKeyfr
         sourcePath: shot.relPath,
         prompt: manualPrompt,
         referenceTokens: (tokens.length > 0 ? tokens : fallbackShotTokens).map((token) => token.token),
-        modelKey: typeof kfOverride.model === "string" && kfOverride.model.trim() ? kfOverride.model.trim() : defaultModelKey,
+        modelKey: hasExplicitOverrideModel ? kfOverride.model!.trim() : defaultModelKey,
         params: isPlainRecord(kfOverride.params) ? kfOverride.params : imageSettings,
         status: "planned"
       });
@@ -593,7 +619,23 @@ export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef
     const activeKeyframeIds = skipKeyframes
       ? []
       : shotKeyframeIds(shot).filter((id) => !deletedIds.has(id));
-    const keyframePaths = activeKeyframeIds.map((keyframeId) => {
+    const localKeyframes = skipKeyframes
+      ? []
+      : findApprovedLocalKeyframesForShot(projectRoot, materialIndex, shot.shotId)
+          .filter((item) => !deletedIds.has(item.keyframeId))
+          .map((item) => ({
+            keyframeId: item.keyframeId,
+            localPath: item.absPath,
+            relPath: item.relPath
+          }));
+    const localKeyframeMap = new Map(localKeyframes.map((item) => [item.keyframeId, item.relPath]));
+    const orderedKeyframeIds = [
+      ...activeKeyframeIds,
+      ...localKeyframes.map((item) => item.keyframeId).filter((id) => !activeKeyframeIds.includes(id))
+    ];
+    const keyframePaths = orderedKeyframeIds.map((keyframeId) => {
+      const localRel = localKeyframeMap.get(keyframeId);
+      if (localRel) return localRel;
       const canonicalKey = mediaIdentityCanonicalKey({
         category: "keyframe",
         objectId: shot.shotId,
@@ -620,6 +662,7 @@ export async function buildVideoRefs(projectRoot: string): Promise<LibTvVideoRef
       prompt,
       referenceTokens: tokens.map((token) => token.token),
       keyframePaths,
+      ...(localKeyframes.length > 0 ? { localKeyframes } : {}),
       modelKey,
       orderTokens,
       params: isPlainRecord(videoOverride?.params) ? videoOverride.params : videoSettings,

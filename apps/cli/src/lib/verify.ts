@@ -36,6 +36,7 @@ import {
 import {
   autoBlockDrifted,
   checkExecutionFileFreshness,
+  findApprovedLocalKeyframesForShot,
   inspectAutoBlockDrift,
   isManualPromptOverrideActive,
   loadMaterialIndex,
@@ -826,12 +827,20 @@ function isOnDemandStep4Placeholder(content: string): boolean {
 async function verifyStep4(
   graph: ShotGraph,
   issues: VerificationIssue[],
-  options?: { keyframeMode?: KeyframeMode; imagePlatform?: Platform }
+  options?: { keyframeMode?: KeyframeMode; imagePlatform?: Platform; approvedLocalKeyframeKeys?: ReadonlySet<string> }
 ): Promise<void> {
   const keyframeMode = options?.keyframeMode ?? "all";
+  const approvedLocalKeyframeKeys = options?.approvedLocalKeyframeKeys;
   for (const file of graph.files.filter((candidate) => candidate.step === 4 && candidate.shotId !== undefined)) {
     const relPath = file.relPath;
     const content = file.content;
+    const hasApprovedLocalKeyframe =
+      file.shotId !== undefined &&
+      file.keyframeId !== undefined &&
+      Boolean(approvedLocalKeyframeKeys?.has(`${file.shotId}/${file.keyframeId}`));
+    if (hasApprovedLocalKeyframe) {
+      continue;
+    }
     const exemptOnDemand = keyframeMode === "on_demand" && isOnDemandStep4Placeholder(content);
     if (!exemptOnDemand) {
       for (const section of step4RequiredSections) {
@@ -883,7 +892,8 @@ async function verifyStep4PlatformExecutionSettings(
   graph: ShotGraph,
   defaultImagePlatform: Platform,
   issues: VerificationIssue[],
-  keyframeMode: KeyframeMode = "all"
+  keyframeMode: KeyframeMode = "all",
+  approvedLocalKeyframeKeys?: ReadonlySet<string>
 ): Promise<void> {
   if (
     keyframeMode === "skip" ||
@@ -899,6 +909,13 @@ async function verifyStep4PlatformExecutionSettings(
   for (const file of graph.files.filter((candidate) => candidate.step === 4 && candidate.shotId !== undefined)) {
     const relPath = file.relPath;
     const content = file.content;
+    if (
+      file.shotId !== undefined &&
+      file.keyframeId !== undefined &&
+      approvedLocalKeyframeKeys?.has(`${file.shotId}/${file.keyframeId}`)
+    ) {
+      continue;
+    }
     if (keyframeMode === "on_demand" && isOnDemandStep4Placeholder(content)) {
       continue;
     }
@@ -1387,7 +1404,9 @@ async function verifyStep3Step4Traceability(
   graph: ShotGraph,
   issues: VerificationIssue[],
   contentTreeMode = false,
-  keyframeMode: KeyframeMode = "all"
+  keyframeMode: KeyframeMode = "all",
+  imagePlatform?: Platform,
+  approvedLocalKeyframeKeys?: ReadonlySet<string>
 ): Promise<void> {
   const graphPaths = new Set(graph.files.map((file) => file.relPath));
   for (const shot of graph.shots) {
@@ -1411,6 +1430,13 @@ async function verifyStep3Step4Traceability(
       // 避免把同镜头其他分镜的场景/道具参考图强塞进无关关键帧。
       for (const imagePrompt of shot.imagePrompts) {
         const step4Content = imagePrompt.content;
+        if (
+          imagePrompt.shotId !== undefined &&
+          imagePrompt.keyframeId !== undefined &&
+          approvedLocalKeyframeKeys?.has(`${imagePrompt.shotId}/${imagePrompt.keyframeId}`)
+        ) {
+          continue;
+        }
         if (keyframeMode === "on_demand" && isOnDemandStep4Placeholder(step4Content)) {
           continue;
         }
@@ -1449,14 +1475,22 @@ async function verifyStep3Step4Traceability(
           }
         }
         if (expectedAssets.length > 0) {
+          // Midjourney 英文可复制提示词不再要求内嵌中文 `@实体名`；改为校验「中文完整版本」是否携带必带 `@` 资产。
+          const step4AssetSource =
+            imagePlatform === "midjourney"
+              ? sectionAfterHeading(step4Content, "## 中文完整版本")
+              : step4Content;
           const missingAssets = missingReferenceAssets(
             expectedAssets,
-            extractBoundReferenceAssets(step4Content, { step: 4, excludeSections: true })
+            extractBoundReferenceAssets(step4AssetSource, { step: 4, excludeSections: true })
           );
           for (const asset of missingAssets) {
             pushIssue(issues, {
               code: "missing-step4-reference-asset",
-              message: `Step 4 prompt must include required reference asset: ${asset.token}`,
+              message:
+                imagePlatform === "midjourney"
+                  ? `Step 4 中文完整版本 must include required reference asset: ${asset.token}`
+                  : `Step 4 prompt must include required reference asset: ${asset.token}`,
               path: imagePrompt.relPath
             });
           }
@@ -1499,17 +1533,31 @@ async function verifyStep3Step4Traceability(
       }
       if (requiredReferenceAssets.length > 0) {
         const step4Content = await fs.readFile(targetPath, "utf8");
+        if (
+          linkedFile?.shotId !== undefined &&
+          linkedFile?.keyframeId !== undefined &&
+          approvedLocalKeyframeKeys?.has(`${linkedFile.shotId}/${linkedFile.keyframeId}`)
+        ) {
+          continue;
+        }
         if (keyframeMode === "on_demand" && isOnDemandStep4Placeholder(step4Content)) {
           continue;
         }
+        const step4AssetSource =
+          imagePlatform === "midjourney"
+            ? sectionAfterHeading(step4Content, "## 中文完整版本")
+            : step4Content;
         const missingAssets = missingReferenceAssets(
           requiredReferenceAssets,
-          extractBoundReferenceAssets(step4Content, { step: 4, excludeSections: true })
+          extractBoundReferenceAssets(step4AssetSource, { step: 4, excludeSections: true })
         );
         for (const asset of missingAssets) {
           pushIssue(issues, {
             code: "missing-step4-reference-asset",
-            message: `Step 4 prompt must include required reference asset: ${asset.token}`,
+            message:
+              imagePlatform === "midjourney"
+                ? `Step 4 中文完整版本 must include required reference asset: ${asset.token}`
+                : `Step 4 prompt must include required reference asset: ${asset.token}`,
             path: target
           });
         }
@@ -2303,6 +2351,15 @@ export async function verifyProject({
   const shotGraph = step === undefined || step >= 3 ? await buildShotGraph(projectRoot) : { groups: [], shots: [], files: [], ungroupedShotFiles: [], duplicateShotFiles: [], groupMismatches: [] };
   const hasStep4Files = shotGraph.files.some((file) => file.step === 4);
   const checkStep4 = (step === undefined || step >= 4) && (keyframeMode !== "skip" || hasStep4Files);
+  const approvedLocalKeyframeKeys = new Set<string>();
+  if (checkStep4) {
+    const materialIndex = await loadMaterialIndex(projectRoot);
+    for (const shot of shotGraph.shots) {
+      for (const approved of findApprovedLocalKeyframesForShot(projectRoot, materialIndex, shot.id)) {
+        approvedLocalKeyframeKeys.add(`${shot.id}/${approved.keyframeId}`);
+      }
+    }
+  }
   if (step === undefined || step >= 3) {
     const requireKeyframes = checkStep4;
     verifyShotGraphContract(shotGraph, issues, requireKeyframes, contentTreeMode, keyframeMode, step);
@@ -2312,12 +2369,27 @@ export async function verifyProject({
   if (checkStep4) {
     await verifyStep4(shotGraph, issues, {
       keyframeMode,
-      imagePlatform: config?.platforms.image.default
+      imagePlatform: config?.platforms.image.default,
+      approvedLocalKeyframeKeys
     });
     if (config?.platforms.image.default) {
-      await verifyStep4PlatformExecutionSettings(shotGraph, config.platforms.image.default, issues, keyframeMode);
+      await verifyStep4PlatformExecutionSettings(
+        shotGraph,
+        config.platforms.image.default,
+        issues,
+        keyframeMode,
+        approvedLocalKeyframeKeys
+      );
     }
-    await verifyStep3Step4Traceability(projectRoot, shotGraph, issues, contentTreeMode, keyframeMode);
+    await verifyStep3Step4Traceability(
+      projectRoot,
+      shotGraph,
+      issues,
+      contentTreeMode,
+      keyframeMode,
+      config?.platforms.image.default,
+      approvedLocalKeyframeKeys
+    );
   }
   if (step === undefined || step >= 5) {
     if (keyframeMode !== "skip" || hasStep4Files) {

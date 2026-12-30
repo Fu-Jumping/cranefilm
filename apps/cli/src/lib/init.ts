@@ -229,7 +229,7 @@ async function writeProjectConfig(projectRoot: string, options: ExtendedCreatePr
       format_version: CONTENT_FORMAT_VERSION
     },
     libtv: {
-      image_model: DEFAULT_LIBTV_IMAGE_MODEL,
+      ...(options.imagePlatform === "none" ? {} : { image_model: DEFAULT_LIBTV_IMAGE_MODEL }),
       video_model: DEFAULT_LIBTV_VIDEO_MODEL,
       concurrency: DEFAULT_LIBTV_CONCURRENCY
     }

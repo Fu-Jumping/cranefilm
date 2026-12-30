@@ -1044,4 +1044,19 @@ describe("D63 Wave 1：敏捷直出视频与关键帧灵活性后端", () => {
     expect(shot2.unlinkedRefs.map((r) => r.token)).toContain("@岚桥场景图");
     expect(shot2.unlinkedRefs.map((r) => r.token)).not.toContain("@岚三视图");
   });
+
+  it("AVW-COMP-03: readStep4Workspace 保留 platforms.image.default=none 而非强转为 gpt-image-2", async () => {
+    const { projectRoot } = await seedStandardMultiFileProject({ keyframeMode: "skip", withKeyframe: false });
+    const cfgPath = path.join(projectRoot, "project.config.yaml");
+    const rawCfg = parseYaml(await readFile(cfgPath, "utf8")) as Record<string, unknown>;
+    const platforms = (rawCfg.platforms ?? {}) as Record<string, unknown>;
+    const image = (platforms.image ?? {}) as Record<string, unknown>;
+    image.default = "none";
+    platforms.image = image;
+    rawCfg.platforms = platforms;
+    await writeFile(cfgPath, stringifyYaml(rawCfg), "utf8");
+
+    const ws4 = await readStep4Workspace(projectRoot);
+    expect(ws4.defaultImagePlatform).toBe("none");
+  });
 });

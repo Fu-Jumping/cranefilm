@@ -209,6 +209,21 @@ describe("libtv CLI", () => {
       "utf8"
     );
     await writeBinding(projectRoot, { projectUuid: "mock-project" });
+    await writeState(projectRoot, {
+      version: 1,
+      projectUuid: "mock-project",
+      anchors: [
+        { token: "@沈安三视图", name: "沈安", kind: "character-triview", nodeId: "anchor-1", fileSha256: "h1", uploadedAt: "2026-01-01T00:00:00.000Z" },
+        { token: "@小满三视图", name: "小满", kind: "character-triview", nodeId: "anchor-2", fileSha256: "h2", uploadedAt: "2026-01-01T00:00:00.000Z" },
+        { token: "@罗婆婆三视图", name: "罗婆婆", kind: "character-triview", nodeId: "anchor-3", fileSha256: "h3", uploadedAt: "2026-01-01T00:00:00.000Z" },
+        { token: "@小镇修伞铺场景图", name: "小镇修伞铺", kind: "scene-image", nodeId: "anchor-4", fileSha256: "h4", uploadedAt: "2026-01-01T00:00:00.000Z" },
+        { token: "@云上早市场景图", name: "云上早市", kind: "scene-image", nodeId: "anchor-5", fileSha256: "h5", uploadedAt: "2026-01-01T00:00:00.000Z" },
+        { token: "@镇口晨光场景图", name: "镇口晨光", kind: "scene-image", nodeId: "anchor-6", fileSha256: "h6", uploadedAt: "2026-01-01T00:00:00.000Z" }
+      ],
+      keyframes: [],
+      videos: [],
+      updatedAt: "2026-01-01T00:00:00.000Z"
+    });
 
     // I6：缺 --allow-generation 的门禁在鉴权之前直接报错退出，不再「提示后空跑」。
     let denied: { code?: number | null; stdout?: string; stderr?: string } = {};

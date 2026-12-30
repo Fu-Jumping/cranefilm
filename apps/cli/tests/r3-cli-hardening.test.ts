@@ -505,6 +505,37 @@ describe("R3 CLI hardening regressions", () => {
     const savedState = await readState(applyRoot);
     expect(savedState?.anchors).toHaveLength(1);
 
+    // 补齐其余已上传锚点节点以通过 AVW-COMP-04 缺锚点预校验，再测试 createNode 异常捕获与 attempts/taskId 保留。
+    const anchorTokens = [
+      ["@罗婆婆三视图", "罗婆婆", "character-triview"],
+      ["@沈安三视图", "沈安", "character-triview"],
+      ["@小满三视图", "小满", "character-triview"],
+      ["@小镇修伞铺场景图", "小镇修伞铺", "scene-image"],
+      ["@云上早市场景图", "云上早市", "scene-image"],
+      ["@镇口晨光场景图", "镇口晨光", "scene-image"]
+    ] as const;
+    const existingTokens = new Set((savedState?.anchors ?? []).map((a) => a.token));
+    await writeState(applyRoot, {
+      version: 1,
+      projectUuid: "mock-project",
+      anchors: [
+        ...(savedState?.anchors ?? []),
+        ...anchorTokens
+          .filter(([token]) => !existingTokens.has(token))
+          .map(([token, name, kind], idx) => ({
+            token,
+            name,
+            kind,
+            nodeId: `anchor-seed-${idx + 1}`,
+            fileSha256: `seed-${idx + 1}`,
+            uploadedAt: "2026-01-01T00:00:00.000Z"
+          }))
+      ],
+      keyframes: savedState?.keyframes ?? [],
+      videos: savedState?.videos ?? [],
+      updatedAt: new Date().toISOString()
+    });
+
     // applyPlan catch block initializes fallback attempts=0 -> 1 and preserves LibTvGenerationError.taskId
     const kfGroupKeys: string[] = [];
     const kfFailBackend = new MockLibTvBackend();

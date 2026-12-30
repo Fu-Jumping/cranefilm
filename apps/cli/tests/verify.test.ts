@@ -2025,4 +2025,90 @@ test("accepts a custom pack name in project.config.yaml", async () => {
       ])
     );
   });
+
+  test("AVW-COMP-06: Midjourney keeps @中文 inside 中文完整版本 while Copyable prompt stays pure English", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-mj-at-rule-"));
+    tempRoots.push(root);
+    const projectRoot = path.join(root, "mj-at-rule");
+    await writeMidjourneyConfig(projectRoot);
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "00_镜头组说明.md"),
+      "# 镜头组 001：北欧巨兽\n\n- 镜头组编号：group-001\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头", shotGroupDir, "镜头-001.md"),
+      [
+        "# 镜头 001：芬里尔巨狼",
+        "",
+        "## 参考资产",
+        "",
+        "- @芬里尔场景图",
+        "",
+        "## 分镜编排",
+        "",
+        "### 分镜 1",
+        "",
+        "寒雾荒原上巨狼矗立远景。",
+        "",
+        "[关键帧](../../04_关键帧生成/镜头组-001/镜头-001-关键帧-01.md)"
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "04_关键帧生成", shotGroupDir, "镜头-001-关键帧-01.md"),
+      [
+        "# 镜头 001 关键帧 01",
+        "",
+        "## 快速导读",
+        "",
+        "寒雾荒原上的巨大灰狼与前景背影探险者。",
+        "",
+        "## 平台执行参数",
+        "",
+        "- 平台：midjourney",
+        "- 模型版本：--v 8.2",
+        "- 画幅参数：--ar 21:9",
+        "- 风格参数：--style raw",
+        "- 参考资产上传方式：图生图 / --oref",
+        "- 负面约束执行方式：--no",
+        "",
+        "## 中文完整版本",
+        "",
+        "参考 @芬里尔场景图。极寒黄昏的低饱和北欧苔原荒野，厚重灰雾笼罩远山，一只如山丘般庞大的深灰巨狼静立于中后景冰岩之上，毛发沾满霜雪，双目微露冷白反光。画面左下角前景站着一名背对镜头的现代人类探险者，穿深褐色风雪斗篷，背登山包，手提微弱暖黄油灯，与远方巨狼形成悬殊的体型比例对比。天光阴沉柔和，空气透视层层递减，画面充满冷灰与苔绿交织的厚重纪录片质感，无现代城市、无文字水印、无过度磨皮与塑料质感。",
+        "",
+        "## 可复制提示词",
+        "",
+        "```text",
+        "epic ultra-wide documentary film still, colossal Norse grey wolf standing on mossy glacial cliffs in heavy mist, tiny back-view explorer holding a dim oil lantern in lower left foreground, cold grey and moss green palette, overcast dim twilight, photorealistic, shot on 65mm film --ar 21:9 --style raw --v 8.2",
+        "避免：text, watermark, modern city",
+        "```"
+      ].join("\n"),
+      "utf8"
+    );
+
+    const okRes = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(okRes.issues).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "invalid-step4-midjourney-copyable-language" }),
+        expect.objectContaining({ code: "missing-step4-reference-asset" })
+      ])
+    );
+
+    // 英文可复制提示词误带 @中文 -> 报错
+    const kfPath = path.join(projectRoot, "04_关键帧生成", shotGroupDir, "镜头-001-关键帧-01.md");
+    const validText = await fs.readFile(kfPath, "utf8");
+    await fs.writeFile(kfPath, validText.replace("epic ultra-wide", "@芬里尔场景图 epic ultra-wide"), "utf8");
+    const cjkRes = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(cjkRes.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "invalid-step4-midjourney-copyable-language" })])
+    );
+
+    // 中文完整版本漏 @芬里尔场景图 -> 报错
+    await fs.writeFile(kfPath, validText.replace("参考 @芬里尔场景图。", "无引用写法。"), "utf8");
+    const missingRefRes = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(missingRefRes.issues).toEqual(
+      expect.arrayContaining([expect.objectContaining({ code: "missing-step4-reference-asset" })])
+    );
+  });
 });

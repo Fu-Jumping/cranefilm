@@ -771,6 +771,12 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         : `[dry-run] 未绑定画布：以下为预演计划，与 plan 同口径；真实执行前请先 libtv project use <画布UUID>`
     );
     actions.push(`[dry-run] 锚点 ${plan.anchors.length} 个，关键帧 ${plan.keyframes.length} 个，视频 ${plan.videos.length} 个`);
+    for (const video of plan.videos) {
+      if (video.localKeyframes && video.localKeyframes.length > 0) {
+        const ids = video.localKeyframes.map((item) => item.keyframeId).join(", ");
+        actions.push(`[dry-run] 视频 ${video.groupId}/${video.shotId}：复用本地已审关键帧 ${ids}（0 额度上传，跳过付费生图）`);
+      }
+    }
     if (only.includes("keyframes") && !allowGeneration) {
       actions.push(`[dry-run] 关键帧生成需要 --allow-generation`);
     }
@@ -948,6 +954,27 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         keyframeSummary.failures.push({ id: key, reason: "model-missing", message: "关键帧未配置模型" });
         actions.push(`跳过关键帧 ${key}：未配置模型`);
         continue;
+      }
+
+      // 已在远端执行中的续查任务不消耗新额度，不因本地锚点缺失而阻断进度恢复。
+      const isResumingInFlight = existing?.status === "generating" || existing?.status === "unknown";
+      if (!isResumingInFlight) {
+        const missingAnchorTokens = [
+          ...new Set(
+            keyframe.referenceTokens.filter((token) => !finalAnchorNodeId(state, token))
+          )
+        ];
+        if (missingAnchorTokens.length > 0) {
+          const message = `关键帧缺少已上传锚点节点：${missingAnchorTokens.join(", ")}；请先执行 libtv apply --only anchors 完成参考图上传后再生成`;
+          keyframeSummary.skipped += 1;
+          keyframeSummary.failures.push({
+            id: key,
+            reason: "missing-anchor-nodes",
+            message
+          });
+          actions.push(`跳过关键帧 ${key}：${message}`);
+          continue;
+        }
       }
 
       const desiredLeft = [
@@ -1365,17 +1392,98 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         continue;
       }
 
+      // 数据驱动：若镜头已有人工审过选用的本地关键帧图片（不依赖 Step 4 生图），零额度上传至画布并登记为已通过节点供视频直连。
+      const localKeyframes = video.localKeyframes ?? [];
+      const uploadedLocalKeyframeNodes: LibTvKeyframeState[] = [];
+      let localKeyframeUploadFailed = false;
+      for (const localKf of localKeyframes) {
+        const existingKf = state.keyframes.find(
+          (item) =>
+            item.groupId === video.groupId &&
+            item.shotId === video.shotId &&
+            item.keyframeId === localKf.keyframeId
+        );
+        const currentHash = fileSha256(localKf.localPath);
+        if (
+          existingKf &&
+          isKeyframeApproved(existingKf) &&
+          (!existingKf.fileSha256 || existingKf.fileSha256 === currentHash)
+        ) {
+          uploadedLocalKeyframeNodes.push(existingKf);
+          continue;
+        }
+        try {
+          const uploaded = await backend.uploadAsset({
+            projectUuid: binding.projectUuid,
+            nodeName: displayNameForKeyframe(video.groupId, video.shotId, localKf.keyframeId),
+            filePath: localKf.localPath,
+            kind: "image",
+            groupNodeKey: groupIdMap.get(video.groupId) ?? video.groupId
+          });
+          const uploadedNodeKey = (uploaded.node?.nodeKey ?? uploaded.nodeKey ?? "").trim();
+          if (!uploadedNodeKey) {
+            throw new CliUserError(`本地关键帧上传失败：平台未返回有效节点 ID (${key}/${localKf.keyframeId})`);
+          }
+          const cdnUrl =
+            uploaded.cdnUrl ??
+            (Array.isArray(uploaded.node?.data?.url) ? (uploaded.node?.data?.url as string[])[0] : undefined);
+          const approvedLocalState: LibTvKeyframeState = {
+            groupId: video.groupId,
+            shotId: video.shotId,
+            keyframeId: localKf.keyframeId,
+            sourcePath: localKf.relPath,
+            prompt: "",
+            referenceTokens: [],
+            nodeId: uploadedNodeKey,
+            finalNodeId: uploadedNodeKey,
+            cdnUrl,
+            localOutput: localKf.relPath,
+            fileSha256: currentHash,
+            status: "approved",
+            reviewDecision: "direct"
+          };
+          const existingIdx = state.keyframes.findIndex(
+            (item) =>
+              item.groupId === video.groupId &&
+              item.shotId === video.shotId &&
+              item.keyframeId === localKf.keyframeId
+          );
+          if (existingIdx >= 0) state.keyframes[existingIdx] = approvedLocalState;
+          else state.keyframes.push(approvedLocalState);
+          await upsertKeyframeLocked(projectRoot, binding.projectUuid, approvedLocalState);
+          uploadedLocalKeyframeNodes.push(approvedLocalState);
+          actions.push(`复用本地已审关键帧（0 额度上传）${key}/${localKf.keyframeId} -> ${uploadedNodeKey}`);
+        } catch (error) {
+          localKeyframeUploadFailed = true;
+          const message = errorMessage(error);
+          videoSummary.failed += 1;
+          videoSummary.failures.push({
+            id: key,
+            reason: "local-keyframe-upload-failed",
+            message
+          });
+          actions.push(`跳过视频 ${key}：本地已审关键帧上传失败：${message}`);
+          break;
+        }
+      }
+      if (localKeyframeUploadFailed) {
+        continue;
+      }
+
       const plannedKeyframeIdsForShot = new Set(
         plan.keyframes
           .filter((item) => item.groupId === video.groupId && item.shotId === video.shotId)
           .map((item) => item.keyframeId)
       );
+      const localKeyframeIdSet = new Set(uploadedLocalKeyframeNodes.map((item) => item.keyframeId));
       const shotHasPlannedKeyframes = plannedKeyframeIdsForShot.size > 0;
       const matchingKeyframes = state.keyframes.filter(
         (item) => item.groupId === video.groupId && item.shotId === video.shotId
       );
-      const approvedPlannedKeyframes = matchingKeyframes.filter(
-        (item) => plannedKeyframeIdsForShot.has(item.keyframeId) && isKeyframeApproved(item)
+      const approvedKeyframesForVideo = matchingKeyframes.filter(
+        (item) =>
+          (plannedKeyframeIdsForShot.has(item.keyframeId) || localKeyframeIdSet.has(item.keyframeId)) &&
+          isKeyframeApproved(item)
       );
       const requireApprovedKeyframe = shotRequiresApprovedKeyframe(
         shotHasPlannedKeyframes,
@@ -1431,7 +1539,7 @@ export async function applyPlan(projectRoot: string, backend: LibTvBackend | und
         ...new Set(
           [
             ...video.referenceTokens.map((token) => finalAnchorNodeId(state, token)),
-            ...approvedPlannedKeyframes.map((item) => item.finalNodeId ?? item.nodeId)
+            ...approvedKeyframesForVideo.map((item) => item.finalNodeId ?? item.nodeId)
           ].filter((id): id is string => Boolean(id))
         )
       ];

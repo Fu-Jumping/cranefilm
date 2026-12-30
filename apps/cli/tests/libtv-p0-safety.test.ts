@@ -9,6 +9,7 @@ import { CliUserError } from "../src/lib/cli-errors.js";
 import { assembleContentTree } from "../src/lib/content-assemble.js";
 import { LibTvApiClient, LibTvApiError } from "../src/lib/libtv/api.js";
 import { applyPlan } from "../src/lib/libtv/apply.js";
+import { buildLibTvPlan, resolveLibtvImageModel } from "../src/lib/libtv/assets.js";
 import type { LibTvBackend } from "../src/lib/libtv/backend.js";
 import {
   deriveDeterministicRequestId,
@@ -20,7 +21,10 @@ import { validateLibTvBaseUrl } from "../src/lib/libtv/host-safety.js";
 import { HttpLibTvBackend } from "../src/lib/libtv/http-backend.js";
 import { MockLibTvBackend } from "../src/lib/libtv/mock-backend.js";
 import { readState, statePath, writeBinding, writeState } from "../src/lib/libtv/project-binding.js";
+import { verifyLibtvProject } from "../src/lib/libtv/verify.js";
 import { runRefine } from "../src/lib/libtv/refine.js";
+import { ingestMediaFiles, selectMediaCandidate } from "../src/lib/media-ingest.js";
+import { verifyProject } from "../src/lib/verify.js";
 import { buildStatus, renderStatus } from "../src/lib/libtv/status.js";
 import type { LibTvFetchLike, LibTvGenerationProgress, LibTvNodeDetail, LibTvState } from "../src/lib/libtv/types.js";
 
@@ -1090,5 +1094,294 @@ describe("U-010: LibTvApiClient redirect refusal, baseUrl validation & subpath p
     const progressCall = seenBodies.find((entry) => entry.url.includes("/api/task/generation/progress"));
     expect(progressCall?.body).toEqual({ taskIds: [], requestId: expectedReqId });
     expect(lookedUp?.taskId).toBe("wire-task-1");
+  });
+
+  test("AVW-COMP-01/02/03: image=none returns undefined, approved local keyframe skips paid gen and uploads directly to video (0 credits)", async () => {
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-comp-i2v-"));
+    tempRoots.push(projectRoot);
+    await fs.writeFile(
+      path.join(projectRoot, "project.config.yaml"),
+      [
+        "formatVersion: 1",
+        'minAppVersion: "0.1.0"',
+        "pack: official-ai-video",
+        "ide: codex",
+        "platforms:",
+        "  image:",
+        "    default: none",
+        "  video:",
+        "    default: seedance",
+        "workflow:",
+        "  enhanced_flow:",
+        "    enabled: true",
+        "  keyframe_mode: on_demand",
+        "content:",
+        "  format_version: 1",
+        "libtv:",
+        "  image_model: lib-image-2.6-s",
+        "  video_model: star-video2"
+      ].join("\n"),
+      "utf8"
+    );
+    const backend = new MockLibTvBackend();
+    const mockProj = await backend.createProject({ name: "mock-i2v-project" });
+    await writeBinding(projectRoot, { projectUuid: mockProj.uuid });
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+      "# 镜头-001：寒江独钓\n\n- 观看顺序：1\n- 目标时长：5 秒\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"),
+      [
+        "# 分镜-01：寒江独钓",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别**：远景",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "- 对应分镜：1",
+        "- 关键时刻：画布自生：直接使用已有成品图",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：缓慢前推，江面微澜，无配乐、无字幕。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // AVW-COMP-03: image.default=none must override leftover libtv.image_model
+    expect(await resolveLibtvImageModel(projectRoot)).toBeUndefined();
+
+    // 导入外部成品 PNG，未选用前总单不应误报「未生成」，且 on_demand 占位不排入付费生图
+    const pngPath = path.join(projectRoot, "source_01.png");
+    const externalDir = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-comp-src-"));
+    tempRoots.push(externalDir);
+    const extPng = path.join(externalDir, "01_hanjiang.png");
+    await fs.writeFile(extPng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02, 0x03]));
+    expect(await fs.pathExists(pngPath)).toBe(false);
+
+    await ingestMediaFiles({
+      projectRoot,
+      targets: ["镜头-001/关键帧-01"],
+      files: [extPng]
+    });
+    await assembleContentTree(projectRoot, { force: true });
+    const step4SheetBefore = await fs.readFile(path.join(projectRoot, "04_关键帧生成/00_图片发片提示词总单.md"), "utf8");
+    expect(step4SheetBefore).toContain("![关键帧预览]");
+    expect(step4SheetBefore).not.toContain("素材状态：未生成");
+    expect(step4SheetBefore).toContain("下载了但尚未选用");
+
+    // 显式确认选用该本地 PNG
+    await selectMediaCandidate({ projectRoot, target: "镜头-001/关键帧-01" });
+    await assembleContentTree(projectRoot, { force: true });
+
+    const plan = await buildLibTvPlan(projectRoot);
+    expect(plan.keyframes).toHaveLength(0);
+    expect(plan.videos).toHaveLength(1);
+    expect(plan.videos[0]?.localKeyframes).toHaveLength(1);
+    expect(plan.videos[0]?.keyframePaths[0]).toContain("04_关键帧生成/");
+
+    // libtv verify 不应误报 keyframe-not-approved
+    const verifyIssues = await verifyLibtvProject(projectRoot);
+    expect(verifyIssues.filter((i) => i.code === "keyframe-not-approved")).toEqual([]);
+
+    // dry-run 提示复用本地已审关键帧
+    const dryRes = await applyPlan(projectRoot, undefined, { dryRun: true, only: ["videos"] });
+    expect(dryRes.actions.some((line) => line.includes("复用本地已审关键帧") && line.includes("0 额度上传"))).toBe(true);
+
+    // 真实 mock apply：只零额度上传关键帧并直连视频节点，0 次图片生成调用
+    const uploadSpy = vi.spyOn(backend, "uploadAsset");
+    const createNodeSpy = vi.spyOn(backend, "createNode");
+    const applied = await applyPlan(projectRoot, backend, {
+      only: ["keyframes", "videos"],
+      allowGeneration: true,
+      pollIntervalMs: 1,
+      timeoutMs: 3000
+    });
+    expect(applied.summary.keyframes.generated).toBe(0);
+    expect(applied.summary.videos.generated).toBe(1);
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    const videoNodeCall = createNodeSpy.mock.calls.find(([arg]) => arg.type === "video")?.[0];
+    expect(videoNodeCall?.left?.length).toBe(1);
+    expect(applied.state.keyframes[0]?.status).toBe("approved");
+
+    // AVW-COMP-01 (数据驱动 + 严格守住 D63):
+    // (a) skip + 残留无本地图的空 #### 关键帧 01 + image: none -> 绝不回退 lib-image-2.6-s，apply 拒绝生图（0 扣费）
+    const skipRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-skip-stub-"));
+    tempRoots.push(skipRoot);
+    await fs.writeFile(
+      path.join(skipRoot, "project.config.yaml"),
+      [
+        "formatVersion: 1",
+        'minAppVersion: "0.1.0"',
+        "pack: official-ai-video",
+        "ide: codex",
+        "platforms:",
+        "  image:",
+        "    default: none",
+        "  video:",
+        "    default: seedance",
+        "workflow:",
+        "  enhanced_flow:",
+        "    enabled: true",
+        "  keyframe_mode: skip",
+        "content:",
+        "  format_version: 1"
+      ].join("\n"),
+      "utf8"
+    );
+    const skipBackend = new MockLibTvBackend();
+    const skipProj = await skipBackend.createProject({ name: "skip-stub" });
+    await writeBinding(skipRoot, { projectUuid: skipProj.uuid });
+    await fs.outputFile(path.join(skipRoot, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.outputFile(path.join(skipRoot, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.outputFile(
+      path.join(skipRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+      "# 镜头-001：空帧占位\n\n- 观看顺序：1\n- 目标时长：5 秒\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(skipRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"),
+      [
+        "# 分镜-01：空帧占位",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别**：远景",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：缓慢前推，无配乐、无字幕。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await assembleContentTree(skipRoot, { force: true });
+    const skipPlanNoImage = await buildLibTvPlan(skipRoot);
+    expect(skipPlanNoImage.keyframes).toHaveLength(1);
+    expect(skipPlanNoImage.keyframes[0]?.modelKey).toBeUndefined();
+    const skipApplyBlocked = await applyPlan(skipRoot, skipBackend, {
+      only: ["keyframes"],
+      allowGeneration: true,
+      pollIntervalMs: 1,
+      timeoutMs: 1000
+    });
+    expect(skipApplyBlocked.summary.keyframes.generated).toBe(0);
+    expect(skipBackend.getTotalGenerationCallCount()).toBe(0);
+
+    // (b) 一旦给该 #### 关键帧 01 绑定本地已审选用 PNG -> verify 自动豁免 missing-step4-section，plan 变为 0 付费生图且视频零额度直传
+    await ingestMediaFiles({
+      projectRoot: skipRoot,
+      targets: ["镜头-001/关键帧-01"],
+      files: [extPng]
+    });
+    await selectMediaCandidate({ projectRoot: skipRoot, target: "镜头-001/关键帧-01" });
+    await assembleContentTree(skipRoot, { force: true });
+    const skipVerifyWithLocal = await verifyProject({ projectRoot: skipRoot, ide: "codex", pack: "official-ai-video" });
+    expect(skipVerifyWithLocal.issues.filter((i) => i.code === "missing-step4-section")).toEqual([]);
+    const skipPlanWithLocal = await buildLibTvPlan(skipRoot);
+    expect(skipPlanWithLocal.keyframes).toHaveLength(0);
+    expect(skipPlanWithLocal.videos[0]?.localKeyframes).toHaveLength(1);
+  });
+
+  test("AVW-COMP-04: libtv apply --target refuses keyframe generation when required anchors are not uploaded", async () => {
+    const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-target-anchor-"));
+    tempRoots.push(projectRoot);
+    await fs.writeFile(
+      path.join(projectRoot, "project.config.yaml"),
+      [
+        "formatVersion: 1",
+        'minAppVersion: "0.1.0"',
+        "pack: official-ai-video",
+        "ide: codex",
+        "platforms:",
+        "  image:",
+        "    default: gpt-image-2",
+        "  video:",
+        "    default: seedance",
+        "workflow:",
+        "  enhanced_flow:",
+        "    enabled: true",
+        "  keyframe_mode: all",
+        "content:",
+        "  format_version: 1",
+        "libtv:",
+        "  image_model: mj-v8.2",
+        "  video_model: star-video2"
+      ].join("\n"),
+      "utf8"
+    );
+    const backend = new MockLibTvBackend();
+    const mockProj = await backend.createProject({ name: "mock-target-anchor" });
+    await writeBinding(projectRoot, { projectUuid: mockProj.uuid });
+    await fs.outputFile(
+      path.join(projectRoot, "02_世界设定/角色/探险者/00_探险者.md"),
+      "# 探险者\n\n- 主角色：是\n- 参考图标记：@探险者三视图\n",
+      "utf8"
+    );
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头/场-001/00_场总览.md"), "# 场-001\n", "utf8");
+    await fs.outputFile(path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md"), "# 镜头组-001\n", "utf8");
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/00_镜头-001.md"),
+      "# 镜头-001：测试\n\n- 观看顺序：1\n- 目标时长：5 秒\n",
+      "utf8"
+    );
+    await fs.outputFile(
+      path.join(projectRoot, "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md"),
+      [
+        "# 分镜-01：测试",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别**：中景",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "- 对应分镜：1",
+        "- 关键时刻：参考 @探险者三视图 站立雾中。",
+        "",
+        "```text",
+        "参考 @探险者三视图，背影探险者站在雾中。",
+        "```",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：参考 @探险者三视图，缓慢前推，无配乐、无字幕。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await assembleContentTree(projectRoot, { force: true });
+
+    const res = await applyPlan(projectRoot, backend, {
+      only: ["keyframes"],
+      targets: ["shot-001"],
+      allowGeneration: true,
+      pollIntervalMs: 1,
+      timeoutMs: 3000
+    });
+    expect(res.summary.keyframes.generated).toBe(0);
+    expect(res.summary.keyframes.skipped).toBe(1);
+    expect(res.summary.keyframes.failures.some((f) => f.reason === "missing-anchor-nodes")).toBe(true);
+    expect(backend.getTotalGenerationCallCount()).toBe(0);
+    expect(res.actions.some((line) => line.includes("@探险者三视图") && line.includes("--only anchors"))).toBe(true);
   });
 });

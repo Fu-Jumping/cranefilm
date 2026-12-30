@@ -865,7 +865,10 @@ describe("U-135: placeholder filtering, entity-ref stripping, manualPrompt video
 
 describe("U-136: non-zero exit code on local-save-failed & Junction-safe interior symlink check", () => {
   test("libtv apply sets exitCode=1 and reports redownload hint when remote generation succeeds but download fails", async () => {
-    const projectRoot = await createMinimalLibTvProject();
+    const projectRoot = await createMinimalLibTvProject({
+      keyframePrompt: "绘制雨夜近景画面",
+      videoPrompt: "镜头1：缓慢推镜"
+    });
     // Force post-gen resolveLibtvMediaTarget failure by placing a directory at the media record path
     const locations = await buildLibTvMediaLocations(projectRoot);
     const badRecordPath = path.join(

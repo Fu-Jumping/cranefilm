@@ -230,7 +230,7 @@ export interface Step4WorkspaceView {
   turnaroundKeepWhiteBg: boolean;
   projectDefaultAvoidTerms: string[];
   defaultImageModelKey: string;
-  defaultImagePlatform: "gpt-image-2" | "midjourney";
+  defaultImagePlatform: "gpt-image-2" | "midjourney" | "none";
   defaultImageSettings: Record<string, unknown>;
   pricingUpdatedAt: string;
   workflowProfile?: WorkflowProfile;
@@ -2257,8 +2257,12 @@ export async function readStep4Workspace(projectRoot: string): Promise<Step4Work
   const workflowProfile = effectiveWorkflowProfile(config);
   const keyframeMode = effectiveKeyframeMode(config);
   const maxShotSeconds = resolveModelMaxShotSeconds(config);
-  const defaultImagePlatform: "gpt-image-2" | "midjourney" =
-    config?.platforms?.image?.default === "midjourney" ? "midjourney" : "gpt-image-2";
+  const defaultImagePlatform: "gpt-image-2" | "midjourney" | "none" =
+    config?.platforms?.image?.default === "midjourney"
+      ? "midjourney"
+      : config?.platforms?.image?.default === "none"
+        ? "none"
+        : "gpt-image-2";
 
   const sheetExists = await checkPromptSheetExists(projectRoot, STEP4_PROMPT_SHEET_REL_PATH);
   const shots: Step4ShotWorkspaceView[] = [];

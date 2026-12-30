@@ -12,6 +12,7 @@ import {
   normalizeSafeIngestSourceUrl,
   renderBatchImportSummary,
   renderMediaIngestSummary,
+  selectMediaCandidate,
   validateExternalSourcePath
 } from "../src/lib/media-ingest.js";
 import {
@@ -778,5 +779,63 @@ describe("阶段二：media ingest 外部素材收编", () => {
     expect(groupImgItem?.category).not.toBe("keyframe");
     expect(groupImgItem?.identity.objectId).not.toBe("镜头-001");
     expect(groupImgItem?.identity.objectId).not.toBe("shot-001");
+  });
+
+  test("media select 显式确认选用镜头关键帧与视频，并在文件缺失时拒绝选用", async () => {
+    const { projectRoot, tempRoot } = await makeProject();
+    const kfSource = await externalFile(tempRoot, "kf_v1.png", "keyframe-bytes-for-select");
+    const vidSource = await externalFile(tempRoot, "vid_v1.mp4", "video-bytes-for-select");
+
+    await ingestMediaFiles({
+      projectRoot,
+      targets: ["镜头-001/关键帧-01", "镜头-001"],
+      files: [kfSource, vidSource]
+    });
+
+    const dryRes = await selectMediaCandidate({
+      projectRoot,
+      target: "镜头-001/关键帧-01",
+      dryRun: true
+    });
+    expect(dryRes.dryRun).toBe(true);
+    expect(dryRes.reviewStatus).toBe("accepted");
+    expect(dryRes.selected).toBe(true);
+    const beforeRecord = await readMediaRecord(projectRoot, keyframeIdentity);
+    expect(beforeRecord?.candidates[0]?.selected).toBe(false);
+    expect(beforeRecord?.candidates[0]?.reviewStatus).toBe("unreviewed");
+
+    const kfSelected = await selectMediaCandidate({
+      projectRoot,
+      target: "镜头-001/关键帧-01",
+      note: "构图确认通过"
+    });
+    expect(kfSelected.selected).toBe(true);
+    expect(kfSelected.reviewStatus).toBe("accepted");
+    expect(kfSelected.sha256).toBe(mediaFileSha256(await fs.readFile(kfSource)));
+    const kfRecord = await readMediaRecord(projectRoot, keyframeIdentity);
+    expect(kfRecord?.currentSelection).toBe(kfSelected.fileName);
+    expect(kfRecord?.candidates[0]?.selected).toBe(true);
+    expect(kfRecord?.candidates[0]?.reviewStatus).toBe("accepted");
+    expect(kfRecord?.candidates[0]?.note).toContain("构图确认通过");
+
+    // 视频同样可通过 media select 选用
+    const vidSelected = await selectMediaCandidate({
+      projectRoot,
+      target: "镜头-001"
+    });
+    expect(vidSelected.selected).toBe(true);
+    const vidRecord = await readMediaRecord(projectRoot, {
+      category: "video",
+      objectId: "镜头-001",
+      purpose: "视频"
+    });
+    expect(vidRecord?.currentSelection).toBe(vidSelected.fileName);
+    expect(vidRecord?.candidates[0]?.reviewStatus).toBe("accepted");
+
+    // 物理文件缺失时拒绝选用
+    await fs.remove(path.join(projectRoot, kfSelected.relativePath));
+    await expect(
+      selectMediaCandidate({ projectRoot, target: "镜头-001/关键帧-01" })
+    ).rejects.toThrow(/读取不到|读取失败/u);
   });
 });

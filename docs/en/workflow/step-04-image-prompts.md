@@ -12,7 +12,7 @@ Every keyframe dispatch block preserves three fixed contract sections:
 - `中文完整版本`
 - `可复制提示词`
 
-Both `中文完整版本` and `可复制提示词` must independently reconstruct the complete frame (no lazy "same as above" shorthand) and carry every semantic `@角色三视图` / `@场景图` / `@道具` reference declared in Step 3, along with trailing `避免:` negative constraints.
+Both `中文完整版本` and `可复制提示词` must independently reconstruct the complete frame (no lazy "same as above" shorthand) with trailing `避免:` negative constraints. Chinese image models carry every semantic `@角色三视图` / `@场景图` / `@道具` reference declared in Step 3 in both sections, while Midjourney projects keep `可复制提示词` pure English (no inline Chinese `@` tags required, ready to paste directly) and retain those `@` references in `中文完整版本` and the reference-assets section.
 
 ## Model-Specific Execution Parameters (`## 平台执行参数`)
 
@@ -20,7 +20,7 @@ When `project.config.yaml` configures one of the following default image models,
 
 | Default Image Model | Copyable Prompt Language & Rules | Required `## 平台执行参数` Fields |
 | --- | --- | --- |
-| `midjourney` | English copyable prompt, body ≤ 1024 characters; `--ar` inherits `aspect_ratio`; `--stylize` emitted only when `platforms.image.stylize` is configured. | Midjourney version, aspect ratio (`--ar`), and style flags. Under `keyframe_mode: on_demand`, keyframes explicitly marked canvas-native skip strict MJ parameter validation. |
+| `midjourney` | Pure English copyable prompt (no inline Chinese `@` tags required, ready to paste directly), body ≤ 1024 characters; `--ar` inherits `aspect_ratio`; `--stylize` emitted only when `platforms.image.stylize` is configured. | Midjourney version, aspect ratio (`--ar`), and style flags. Under `keyframe_mode: on_demand`, keyframes explicitly marked canvas-native skip strict MJ parameter validation. |
 | `gpt-image-2` | Chinese natural-language copyable prompt; must **not** include Midjourney parameters (`--ar`, `--v`, `--style`, etc.). | Must declare model marker (`平台：gpt-image-2`) and channel model alias (`LibTV 模型：lib-image-2`, the Step 4 contract marker and `libtv refine` target; first-pass `libtv apply` defaults to `lib-image-2.6-s` unless `libtv.image_model` is overridden in `project.config.yaml`). Optional refine sections (`## 精修配置`, `## 精修负面约束`) may be added when refining. |
 | `dreamina` | Chinese natural-language copyable prompt; must **not** include Midjourney parameters. | Must explicitly state `dreamina` (no LibTV-only fields required). Non-desktop generation follows `indexes/platform-dreamina-canvas.md` (`t2i` / `i2i`) and ingests results via `media ingest`. |
 

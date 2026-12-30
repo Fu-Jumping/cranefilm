@@ -467,4 +467,21 @@ describe("createProject", () => {
     await expect(fs.pathExists(path.join(emptyTarget, "project.config.yaml"))).resolves.toBe(true);
     await expect(fs.pathExists(path.join(emptyTarget, "README.md"))).resolves.toBe(true);
   });
+
+  test("omits libtv.image_model when imagePlatform is none", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-init-img-none-"));
+    tempRoots.push(root);
+    await createProject({
+      targetRoot: root,
+      projectName: "i2v-none",
+      pack: "official-ai-video",
+      ide: "codex",
+      imagePlatform: "none",
+      videoPlatform: "seedance"
+    });
+    const configYaml = await fs.readFile(path.join(root, "i2v-none", "project.config.yaml"), "utf8");
+    expect(configYaml).toContain("default: none");
+    expect(configYaml).not.toContain("image_model:");
+    expect(configYaml).toContain("video_model:");
+  });
 });

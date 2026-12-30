@@ -48,6 +48,7 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
     if (!video.prompt) {
       issues.push({ code: "missing-video-prompt", message: `视频缺少可复制提示词: ${video.sourcePath}`, path: video.sourcePath });
     }
+    const localKeyframeIds = new Set((video.localKeyframes ?? []).map((item) => item.keyframeId));
     const plannedKeyframeIdsForShot = plan.keyframes
       .filter((item) => item.groupId === video.groupId && item.shotId === video.shotId)
       .map((item) => item.keyframeId);
@@ -73,13 +74,14 @@ export async function verifyLibtvProject(projectRoot: string, backend?: LibTvBac
           });
         }
       } else if (
-        !state ||
-        !state.keyframes.some(
-          (item) =>
-            item.groupId === video.groupId &&
-            item.shotId === video.shotId &&
-            isKeyframeApproved(item)
-        )
+        localKeyframeIds.size === 0 &&
+        (!state ||
+          !state.keyframes.some(
+            (item) =>
+              item.groupId === video.groupId &&
+              item.shotId === video.shotId &&
+              isKeyframeApproved(item)
+          ))
       ) {
         issues.push({
           code: "keyframe-not-approved",

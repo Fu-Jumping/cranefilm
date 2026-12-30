@@ -1002,12 +1002,189 @@ export function renderMediaIngestSummary(result: MediaIngestResult): string {
     lines.push("- 素材记录：" + recordPaths.join("、"));
     lines.push("- 生成批次：" + batchPaths.join("、"));
     lines.push("- 来源记为「导入」，平台状态「平台已完成」、下载状态「已下载」；审核仍为「未审」、选用仍为「否」。");
-    lines.push("- 下一步：到 05_素材审阅 看新候选，人工确认审核与选用后再重新整理内容树。");
+    lines.push("- 下一步：镜头关键帧或视频请用 `cranefilm media select --project <路径> --target <目标>` 确认审过并选用，或到桌面端 / Obsidian 05_素材审阅 核对后再重新整理内容树。");
   }
   if (result.dryRun) {
     lines.push("- 这是预览：没有复制文件，也没有写素材记录。");
   }
   return lines.join("\n");
+}
+
+export interface SelectMediaCandidateArgs {
+  projectRoot: string;
+  target: string;
+  version?: number;
+  candidate?: number;
+  note?: string;
+  dryRun?: boolean;
+}
+
+export interface SelectMediaCandidateResult {
+  dryRun: boolean;
+  target: string;
+  identityKey: string;
+  recordPath: string;
+  version: number;
+  candidate: number;
+  fileName: string;
+  relativePath: string;
+  sha256: string;
+  reviewStatus: "accepted";
+  selected: true;
+  summary: string;
+}
+
+/**
+ * 命令行显式人工确认「审核通过并选为当前选用版本」（与桌面端 D26 `media-select.ts` 同口径）。
+ * - 校验本地文件真实可读并计算当下 SHA-256；读不到文件时拒绝选用，绝不伪造；
+ * - 互斥置位 selected 并更新 currentSelection 与 accepted 状态；
+ * - 设定多图包若已有 active_variants，同步启用对应条目。
+ */
+export async function selectMediaCandidate(args: SelectMediaCandidateArgs): Promise<SelectMediaCandidateResult> {
+  const projectRoot = path.resolve(args.projectRoot);
+  const dryRun = args.dryRun === true;
+  const trimmedTarget = args.target.trim();
+  if (!trimmedTarget) {
+    throw new CliUserError("目标不能为空；用 --target 指定对象，如 镜头-001/关键帧-01 或 镜头-001。");
+  }
+  if (isReferenceLibraryTarget(trimmedTarget)) {
+    throw new CliUserError("参考库（reference）素材无需选用，请直接指定镜头关键帧、镜头视频或 Step 2 设定目标。");
+  }
+
+  const identity = await resolveMediaIngestTarget(projectRoot, trimmedTarget);
+  const record = await readMediaRecord(projectRoot, identity);
+  if (!record) {
+    throw new CliUserError(`素材记录不存在：${mediaIdentityCanonicalKey(identity)}（请先导入或生成候选素材）。`);
+  }
+
+  const matchesRequested = (entry: MediaCandidateRecord): boolean => {
+    if (args.version !== undefined && entry.version !== args.version) return false;
+    if (args.candidate !== undefined && entry.candidate !== args.candidate) return false;
+    return true;
+  };
+  const explicitSelection = args.version !== undefined || args.candidate !== undefined;
+  const pool = record.candidates.filter((entry) =>
+    explicitSelection ? matchesRequested(entry) : entry.downloadStatus === "downloaded" && entry.reviewStatus !== "rejected"
+  );
+  if (pool.length === 0) {
+    const fallbackPool = record.candidates.filter(matchesRequested);
+    if (explicitSelection || fallbackPool.length === 0) {
+      const qual = [
+        args.version !== undefined ? formatMediaVersion(args.version) : "",
+        args.candidate !== undefined ? formatMediaCandidate(args.candidate) : ""
+      ].join("");
+      throw new CliUserError(`未找到匹配的候选素材：${mediaIdentityCanonicalKey(identity)}${qual ? ` ${qual}` : ""}。`);
+    }
+    throw new CliUserError(`没有可用于选用的已下载候选：${mediaIdentityCanonicalKey(identity)}（请先下载或导入文件）。`);
+  }
+  const targetCandidate = [...pool].sort(
+    (left, right) => right.version - left.version || right.candidate - left.candidate
+  )[0]!;
+
+  const resolvedPath = await resolveMediaFilePath(projectRoot, record.identity, targetCandidate, record.candidates);
+  if (!resolvedPath) {
+    throw new CliUserError(`候选文件读取不到，不能定为选用版本：${targetCandidate.fileName}。`);
+  }
+  const described = await describeMediaFile(resolvedPath);
+  if (!described) {
+    throw new CliUserError(`候选文件读取失败，不能定为选用版本：${targetCandidate.fileName}。`);
+  }
+
+  const relPath = path.relative(projectRoot, resolvedPath).replace(/\\/gu, "/");
+  const canonicalKey = mediaIdentityCanonicalKey(record.identity);
+  const relRecordPath = mediaRecordPath(record.identity);
+  const trimmedNote = args.note?.trim();
+
+  if (!dryRun) {
+    const updatedCandidates: MediaCandidateRecord[] = record.candidates.map((entry) => {
+      const isTarget =
+        entry.version === targetCandidate.version &&
+        entry.candidate === targetCandidate.candidate &&
+        entry.fileName === targetCandidate.fileName;
+      if (!isTarget) {
+        return { ...entry, selected: false };
+      }
+      const nextNote = trimmedNote
+        ? entry.note
+          ? `${entry.note}；${trimmedNote}`
+          : trimmedNote
+        : entry.note;
+      return {
+        ...entry,
+        selected: true,
+        reviewStatus: "accepted",
+        sha256: described.sha256,
+        bytes: described.bytes,
+        ...(nextNote ? { note: nextNote } : {})
+      };
+    });
+
+    let nextActiveVariants = record.active_variants?.map((variant) => {
+      if (variant.fileName === targetCandidate.fileName) {
+        return {
+          ...variant,
+          enabled: true,
+          status: "accepted" as const,
+          ...(targetCandidate.subtag ? { subtag: targetCandidate.subtag } : {}),
+          ...(targetCandidate.known_defects && targetCandidate.known_defects.length > 0
+            ? { known_defects: [...targetCandidate.known_defects] }
+            : {})
+        };
+      }
+      const matched = updatedCandidates.find((entry) => entry.fileName === variant.fileName);
+      if (matched?.reviewStatus === "rejected") {
+        return { ...variant, enabled: false, status: "rejected" as const };
+      }
+      return variant;
+    });
+    if (nextActiveVariants !== undefined && !nextActiveVariants.some((v) => v.fileName === targetCandidate.fileName)) {
+      nextActiveVariants = [
+        ...nextActiveVariants,
+        {
+          fileName: targetCandidate.fileName,
+          ...(targetCandidate.subtag ? { subtag: targetCandidate.subtag } : {}),
+          enabled: true,
+          status: "accepted" as const,
+          ...(targetCandidate.known_defects && targetCandidate.known_defects.length > 0
+            ? { known_defects: [...targetCandidate.known_defects] }
+            : {})
+        }
+      ];
+    }
+
+    const updatedRecord: MediaRecord = {
+      ...record,
+      candidates: updatedCandidates,
+      ...(nextActiveVariants !== undefined ? { active_variants: nextActiveVariants } : {}),
+      currentSelection: targetCandidate.fileName,
+      updatedAt: new Date().toISOString()
+    };
+    await writeMediaRecord(projectRoot, updatedRecord);
+  }
+
+  const tag = `${formatMediaVersion(targetCandidate.version)}${formatMediaCandidate(targetCandidate.candidate)}`;
+  const summaryLines = [
+    dryRun
+      ? `媒体选用预览（未写入任何文件）：${canonicalKey} → ${tag} ${targetCandidate.fileName}`
+      : `已确认审核通过并选用：${canonicalKey} → ${tag} ${targetCandidate.fileName}`,
+    `- 文件路径：${relPath}（sha256 ${described.sha256.slice(0, 12)}…）`,
+    `- 素材记录：${relRecordPath}`,
+    "- 提示：可运行 `content assemble` 刷新发片总单与总表状态。"
+  ];
+  return {
+    dryRun,
+    target: trimmedTarget,
+    identityKey: canonicalKey,
+    recordPath: relRecordPath,
+    version: targetCandidate.version,
+    candidate: targetCandidate.candidate,
+    fileName: targetCandidate.fileName,
+    relativePath: relPath,
+    sha256: described.sha256,
+    reviewStatus: "accepted",
+    selected: true,
+    summary: summaryLines.join("\n")
+  };
 }
 
 /** 供与人读身份键核对：导入目标落到的规范身份。 */

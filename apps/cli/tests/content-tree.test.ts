@@ -1282,7 +1282,7 @@ describe("内容树：整文件 CRLF 分镜项目解析与 verify 双绿（J9）
 });
 describe("midjourney 平台执行参数口径（J3）", () => {
   const LONG_CHINESE_PROMPT =
-    "清晨的雾塔门前，年轻的画师阿岚背着旧画筒停步抬头，冷调自然光从薄雾里漫过来，" +
+    "参考 @阿岚三视图、@雾塔场景图。清晨的雾塔门前，年轻的画师阿岚背着旧画筒停步抬头，冷调自然光从薄雾里漫过来，" +
     "石阶上还留着夜雨冲刷过的水痕，青苔沿着砖缝爬上塔基，她望向塔顶的一线天光，" +
     "衣摆被风轻轻掀起，画筒的背带从肩头滑落半寸，远处檐角挂着的铜铃静默不动，" +
     "画面保持写实电影质感，中景构图，主体位于画面中央偏左，背景塔身轮廓被雾气柔化成灰蓝色层次，" +
@@ -1768,5 +1768,56 @@ describe("midjourney 平台执行参数口径（J3）", () => {
     expect(step5After).toContain(
       "- @镜头001尾帧_同帧参考图：[卧室_镜头001尾帧_同帧参考图.png](../02_世界设定/场景/卧室/卧室_镜头001尾帧_同帧参考图.png) — 按上传顺序绑定到本镜对应主体或场景。"
     );
+  });
+
+  test("AVW-COMP-07: 官方未改模板自动区块首次非 force assemble 可直接刷新，人工手改删哈希则返回 ok=false", async () => {
+    const projectRoot = await createContentProject();
+    const repoRoot = path.resolve(import.meta.dirname, "../../..");
+    const tplRoot = path.join(repoRoot, "packs/official-ai-video/templates/03_分镜与镜头");
+    const sceneOverviewTpl = await fs.readFile(path.join(tplRoot, "场-XXX/00_场总览.md"), "utf8");
+    const groupOverviewTpl = await fs.readFile(path.join(tplRoot, "场-XXX/镜头组-XXX/00_镜头组总览.md"), "utf8");
+    const shotOverviewTpl = await fs.readFile(path.join(tplRoot, "场-XXX/镜头组-XXX/镜头-NNN/00_镜头-NNN.md"), "utf8");
+
+    await writeFile(projectRoot, "03_分镜与镜头/场-001/00_场总览.md", sceneOverviewTpl);
+    await writeFile(projectRoot, "03_分镜与镜头/场-001/镜头组-001/00_镜头组总览.md", groupOverviewTpl);
+    await writeFile(projectRoot, SHOT_OVERVIEW, shotOverviewTpl);
+    await writeFile(
+      projectRoot,
+      "03_分镜与镜头/场-001/镜头组-001/镜头-001/分镜-01.md",
+      [
+        "# 分镜 1：模板首次刷新测试",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **景别**：远景",
+        "- **画面与动作**：寒江雪雾缓缓飘落。",
+        "",
+        "## 二、关键帧",
+        "",
+        "（本段没有单独关键帧）",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        FENCE + "text",
+        "镜头1：缓慢前推，江面微澜，无配乐、无字幕。",
+        FENCE,
+        ""
+      ].join("\n")
+    );
+
+    const first = await assembleContentTree(projectRoot, { force: false });
+    expect(first.ok).toBe(true);
+    expect(first.issues.filter((i) => i.code === "content-summary-manual-drift")).toEqual([]);
+    const refreshedShot = await readFile(projectRoot, SHOT_OVERVIEW);
+    expect(refreshedShot).toContain("<!-- avw:auto:hash=");
+    expect(refreshedShot).toContain("镜头1：缓慢前推");
+
+    // 人工手改自动区块并删去哈希 -> 非 force 必须拒刷且 ok=false
+    const tampered = replaceAutoBlockBody(refreshedShot, "镜头段拼装", "镜头1：导演人工改写并删掉哈希。");
+    await writeFile(projectRoot, SHOT_OVERVIEW, tampered);
+    const second = await assembleContentTree(projectRoot, { force: false });
+    expect(second.ok).toBe(false);
+    expect(second.issues.some((i) => i.code === "content-summary-manual-drift")).toBe(true);
+    expect(await readFile(projectRoot, SHOT_OVERVIEW)).toContain("导演人工改写并删掉哈希");
   });
 });

@@ -103,6 +103,7 @@ import {
   ingestMediaFiles,
   renderBatchImportSummary,
   renderMediaIngestSummary,
+  selectMediaCandidate,
   type BatchMediaCategoryOption
 } from "./lib/media-ingest.js";
 import { pruneMediaFiles, renderMediaPruneSummary } from "./lib/media-prune.js";
@@ -1271,6 +1272,49 @@ mediaCommand
     }
   }, cliActionOptions(command)));
 
+function parseOptionalPositiveIntegerOption(raw: string | undefined, optionName: string): number | undefined {
+  if (raw === undefined) return undefined;
+  return parsePositiveInteger(raw, optionName, 1);
+}
+
+mediaCommand
+  .command("select")
+  .description("显式人工确认审核通过并选用指定候选（覆盖镜头关键帧、镜头视频与设定参考图；校验本地文件存在与 SHA-256）")
+  .requiredOption("--project <path>")
+  .requiredOption("--target <target>", "目标，如 镜头-001/关键帧-01、镜头-001、@场景名场景图、keyframe:shot-001/keyframe-01")
+  .option("--version <n>", "候选版本号（>= 1 的整数；省略则自动选最新已下载候选）")
+  .option("--candidate <n>", "同轮候选号（>= 1 的整数；省略则自动选最新已下载候选）")
+  .option("--note <text>", "可选的审核选用备注")
+  .option("--dry-run", "只预览将选用的候选与文件哈希，不写盘", false)
+  .option("--json", "输出 JSON 结果", false)
+  .action((options, command) => runCliAction(async () => {
+    const jsonMode = isJsonEnabled(command);
+    const projectRoot = path.resolve(options.project);
+    const version = parseOptionalPositiveIntegerOption(options.version, "version");
+    const candidate = parseOptionalPositiveIntegerOption(options.candidate, "candidate");
+    const runSelect = () =>
+      selectMediaCandidate({
+        projectRoot,
+        target: options.target,
+        ...(version !== undefined ? { version } : {}),
+        ...(candidate !== undefined ? { candidate } : {}),
+        ...(options.note !== undefined ? { note: options.note } : {}),
+        dryRun: options.dryRun === true
+      });
+    let result;
+    if (options.dryRun === true) {
+      result = await runSelect();
+    } else {
+      await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
+      result = await withProjectFileLock(projectRoot, "project-write", runSelect);
+    }
+    if (jsonMode) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    console.log(result.summary);
+  }, cliActionOptions(command)));
+
 mediaCommand
   .command("import-batch")
   .description("批量扫描本地图片目录（auto 模式同时识别显式镜头关键帧图片与显式镜头视频），自动归类并按单资产独立版本入库到对应实体目录、衔接帧目录或镜头目录，生成图文冲突对账清单")
@@ -1278,7 +1322,7 @@ mediaCommand
   .requiredOption("--project <path>")
   .option("--category <category>", "auto, character, scene, prop, style, or transition", "auto")
   .option("--approve", "将入库候选标为已审可用（accepted）", false)
-  .option("--enable", "将图片入库候选写入多视角启用清单 active_variants[]（搭配 --approve 时标记 selected: true；镜头视频沿用单选，不经此开关自动选用）", false)
+  .option("--enable", "将设定/衔接帧多视角参考图写入启用清单 active_variants[]（搭配 --approve 时标记 selected: true；镜头关键帧与镜头视频沿用单选，不经此开关自动选用，请使用 cranefilm media select 确认选用）", false)
   .option("--platform <text>", "外部生成平台（如 Midjourney / 即梦 / 可灵等）")
   .option("--model <text>", "外部生成模型名称")
   .option("--note <text>", "写入候选与批次记录的来源备注")
