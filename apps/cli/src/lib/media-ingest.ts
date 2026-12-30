@@ -419,10 +419,16 @@ export async function resolveMediaIngestTarget(projectRoot: string, target: stri
   }
   if (trimmed.startsWith("@")) {
     let refIdentity: MediaIdentity | undefined;
+    const genericRefSuffix = (["参考图", "背影图", "比例尺图", "设定图"] as const).find((suffix) =>
+      trimmed.endsWith(suffix)
+    );
     if (trimmed.endsWith("三视图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "character-triview");
     else if (trimmed.endsWith("场景图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "scene-image");
-    else if (trimmed.endsWith("参考图")) {
-      const baseName = trimmed.slice(1, -3).trim();
+    else if (genericRefSuffix) {
+      const baseName = trimmed.slice(1, -genericRefSuffix.length).trim();
+      if (!baseName) {
+        throw new CliUserError(`${genericRefSuffix}目标名称不能为空，如 @探险者${genericRefSuffix}。`);
+      }
       const docs = await listStep2SettingDocuments(projectRoot);
       const parts = baseName.split("_").filter((part) => part.length > 0);
       const candidates: string[] = [];
@@ -430,35 +436,38 @@ export async function resolveMediaIngestTarget(projectRoot: string, target: stri
         candidates.push(parts.slice(0, len).join("_"));
       }
       let matchedCategory: TopLevelSettingKind | null = null;
-      for (const candidate of candidates) {
-        const hit = docs.find((doc) => doc.entityDir === candidate);
-        if (hit) {
-          matchedCategory = hit.category;
-          break;
-        }
-      }
-      if (!matchedCategory) {
+      if (genericRefSuffix === "参考图" && baseName.endsWith("同帧")) {
+        matchedCategory = "scene";
+      } else {
         for (const candidate of candidates) {
-          const hit = docs.find((doc) =>
-            parseSettingDocument(doc.content, doc.relPath).items.some(
-              (item) => item.name === candidate || item.children.some((child) => child.name === candidate)
-            )
-          );
+          const hit = docs.find((doc) => doc.entityDir === candidate);
           if (hit) {
             matchedCategory = hit.category;
             break;
           }
         }
+        if (!matchedCategory) {
+          for (const candidate of candidates) {
+            const hit = docs.find((doc) =>
+              parseSettingDocument(doc.content, doc.relPath).items.some(
+                (item) => item.name === candidate || item.children.some((child) => child.name === candidate)
+              )
+            );
+            if (hit) {
+              matchedCategory = hit.category;
+              break;
+            }
+          }
+        }
       }
-      const refKind =
-        matchedCategory === "character"
-          ? "character-triview"
-          : matchedCategory === "prop"
-            ? "prop-image"
-            : matchedCategory === "style"
-              ? "style-image"
-              : "scene-image";
-      refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), refKind);
+      const resolvedCategory: TopLevelSettingKind = matchedCategory ?? "scene";
+      const cleanObj = baseName.replace(/_+$/u, "") || baseName;
+      refIdentity = {
+        category: resolvedCategory,
+        objectId: cleanObj,
+        purpose: genericRefSuffix,
+        mediaDir: deriveProcessMediaDirectory({ category: resolvedCategory })
+      };
     }
     else if (trimmed.endsWith("道具图")) refIdentity = referenceMediaIdentity(trimmed.slice(0, -3), "prop-image");
     else if (trimmed.endsWith("风格图")) {
@@ -479,7 +488,7 @@ export async function resolveMediaIngestTarget(projectRoot: string, target: stri
       throw new CliUserError(
         "无法识别参考素材目标「" +
           trimmed +
-          "」；支持 @名称三视图、@名称场景图、@名称参考图、@名称道具图、@名称风格图、@名称衔接帧，或 类别:对象编号/用途。"
+          "」；支持 @名称三视图、@名称场景图、@名称参考图、@名称背影图、@名称比例尺图、@名称设定图、@名称道具图、@名称风格图、@名称衔接帧，或 类别:对象编号/用途。"
       );
     }
     if (!isSafeMediaSegment(refIdentity.objectId) || !isSafeMediaSegment(refIdentity.purpose)) {

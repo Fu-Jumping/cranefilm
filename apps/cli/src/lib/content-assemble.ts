@@ -345,20 +345,22 @@ export function inspectAutoBlockDrift(body: string): AutoBlockDriftState {
 }
 
 const UNHASHED_AUTO_BLOCK_PLACEHOLDER_PATTERN =
-  /^[（(](?:待刷新|待拼装|待整理|自动生成|分镜视频提示词片段还没写齐[^）)\n]*|暂无分镜[^）)\n]*)[）)]$/u;
+  /^[（(](?:待刷新|待拼装|待整理|待生成|自动生成|自动汇总|自动刷新|自动填充|分镜视频提示词片段还没写齐[^）)\n]*|暂无分镜[^）)\n]*)[）)]$/u;
 
-/** 判断去掉空白、围栏行与表格表头/分隔行后，是否仍只剩带 `<...>` 的官方模板占位行。 */
+/** 判断去掉空白、围栏行与表格表头/分隔行后，是否仍只剩带 `<...>` 的官方模板占位行或空表头。 */
 function isUnhashedAutoBlockTemplateSkeleton(body: string): boolean {
   const lines = stripTrailingNewlines(body)
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line.length > 0 && !/^[ ]{0,3}(?:`{3,}|~{3,})[^\n]*$/u.test(line));
   if (lines.length === 0) return false;
+  let sawTableHeader = false;
   const nonTableHeaderLines: string[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     const next = lines[i + 1];
     if (line.startsWith("|") && next && /^\|[\s:|-]+\|?$/u.test(next)) {
+      sawTableHeader = true;
       i += 1;
       continue;
     }
@@ -366,6 +368,9 @@ function isUnhashedAutoBlockTemplateSkeleton(body: string): boolean {
       continue;
     }
     nonTableHeaderLines.push(line);
+  }
+  if (sawTableHeader && nonTableHeaderLines.length === 0) {
+    return true;
   }
   return (
     nonTableHeaderLines.length > 0 &&
@@ -1270,6 +1275,7 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
       declaredTokensSet.add(declared.token);
     }
     for (const [token, mediaRel] of extractDeclaredTokenFileLinks(step2Content, step2Rel)) {
+      declaredTokensSet.add(token);
       if (await fs.pathExists(path.join(projectRoot, ...mediaRel.split("/")))) {
         registerTokenPathWithAlias(tokenFilePaths, token, mediaRel);
       }
@@ -1324,16 +1330,18 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
             registerTokenPathWithAlias(tokenFilePaths, `@${objectClean}`, mediaRel);
           }
           if (parsed.purpose && /(?:三视图|场景图|道具图|风格图|参考图|背影图|比例尺图|设定图)$/u.test(parsed.purpose)) {
-            registerTokenPathWithAlias(tokenFilePaths, `@${parsed.purpose}`, mediaRel);
-            registerTokenPathWithAlias(tokenFilePaths, `@${objectClean}_${parsed.purpose}`, mediaRel);
+            registerTokenPathWithAlias(tokenFilePaths, `@${objectClean}${parsed.purpose}`, mediaRel);
           }
         }
         for (const declared of declaredTokens) {
           const bareName = declared.token.replace(/^@/u, "");
+          const objectClean = parsed ? parsed.objectId.replace(/^@/u, "") : "";
           if (
             stem === bareName ||
             stem.startsWith(`${bareName}_v`) ||
-            (parsed && (`${parsed.objectId}${parsed.purpose ? `_${parsed.purpose}` : ""}` === bareName))
+            (parsed &&
+              (`${objectClean}${parsed.purpose ?? ""}` === bareName ||
+                `${objectClean}${parsed.purpose ? `_${parsed.purpose}` : ""}` === bareName))
           ) {
             registerTokenPathWithAlias(tokenFilePaths, declared.token, mediaRel);
           }
@@ -1365,6 +1373,7 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
         const mdRel = toPosix(path.posix.join(TRANSITION_FRAMES_DIR, entry.name));
         const mdContent = await fs.readFile(path.join(transitionDir, entry.name), "utf8");
         for (const [token, mediaRel] of extractDeclaredTokenFileLinks(mdContent, mdRel)) {
+          declaredTokensSet.add(token);
           if (getTokenMapValue(tokenFilePaths, token)) continue;
           if (await fs.pathExists(path.join(projectRoot, ...mediaRel.split("/")))) {
             registerTokenPathWithAlias(tokenFilePaths, token, mediaRel);
@@ -1391,6 +1400,7 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
       if (!matchedCand) continue;
       const resolved = await resolveMediaFilePath(projectRoot, record.identity, matchedCand, record.candidates);
       if (resolved) {
+        declaredTokensSet.add(variant.subtag);
         registerTokenPathWithAlias(tokenFilePaths, variant.subtag, toPosix(path.relative(projectRoot, resolved)));
       }
     }
@@ -1400,6 +1410,7 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
       if (!cand.selected && record.currentSelection !== cand.fileName) continue;
       const resolved = await resolveMediaFilePath(projectRoot, record.identity, cand, record.candidates);
       if (resolved) {
+        declaredTokensSet.add(extCand.subtag);
         registerTokenPathWithAlias(tokenFilePaths, extCand.subtag, toPosix(path.relative(projectRoot, resolved)));
       }
     }
@@ -1533,9 +1544,6 @@ export async function loadMaterialIndex(projectRoot: string): Promise<MaterialIn
     }
   }
 
-  for (const token of tokenFilePaths.keys()) {
-    declaredTokensSet.add(token);
-  }
   for (const token of tokenPendingNotes.keys()) {
     declaredTokensSet.add(token);
   }
@@ -2185,9 +2193,14 @@ function isCanvasSelfGenKeyframe(
 export function buildCanvasExecutionCard(
   shot: ContentTreeShot,
   index: MaterialIndex,
-  shotOverride?: Pick<ShotOverrideEntryForAssemble, "skipKeyframes" | "deletedKeyframeIds">
+  shotOverride?: Pick<ShotOverrideEntryForAssemble, "skipKeyframes" | "deletedKeyframeIds">,
+  styleMode?: ExtendedProjectConfig["style_mode"]
 ): CanvasExecutionCard {
-  const assets = shotReferenceAssets(shot, index);
+  const assets = appendGlobalStyleTokensIfReferenceMode(
+    shotReferenceAssets(shot, index),
+    index,
+    styleMode
+  );
   const uploadSlots: CanvasExecutionCard["uploadSlots"] = [];
   let slotIndex = 0;
 
@@ -3007,16 +3020,19 @@ function formatMidjourneyCopyablePrompt(
   let text = raw.trim();
   if (!text) return text;
   const cjkPattern = /[\u4e00-\u9fff]/u;
-  text = text.replace(/(?:\r?\n|^)\s*避免[：:]\s*([^\r\n]+)\s*$/u, (full, avoidRaw: string) => {
-    const cleaned = avoidRaw.trim().replace(/[。；;，,]+$/u, "");
-    if (!cleaned || cjkPattern.test(cleaned)) {
-      return full;
+  text = text.replace(
+    /(?:(?:\r?\n)|(?:[。.!?;；,，]\s*)|(?:\s+)|^)\s*(?:避免|Avoid)[：:]\s*([^\r\n]+)\s*$/iu,
+    (full, avoidRaw: string, offset: number) => {
+      const cleaned = avoidRaw.trim().replace(/[。；;，,]+$/u, "");
+      if (!cleaned || cjkPattern.test(cleaned)) {
+        return full;
+      }
+      if (/(?:^|\s)--no\b/iu.test(text.slice(0, offset))) {
+        return "";
+      }
+      return ` --no ${cleaned}`;
     }
-    if (/(?:^|\s)--no\b/iu.test(text.slice(0, -full.length))) {
-      return "";
-    }
-    return ` --no ${cleaned}`;
-  });
+  );
   const normalizedAspect = options?.aspectRatio?.trim() || "16:9";
   const missingParams: string[] = [];
   if (!/(?:^|\s)--v\s+\d/iu.test(text)) missingParams.push("--v 8.2");
@@ -3498,7 +3514,7 @@ export function renderStep5Section(
     extraNegativeLines.push(`- 风格限制：${styleLimitText}`);
   }
 
-  const canvasCard = buildCanvasExecutionCard(shot, index, options?.shotOverride);
+  const canvasCard = buildCanvasExecutionCard(shot, index, options?.shotOverride, options?.styleMode);
   const canvasSlotRows = hasOverrideRefs
     ? [
         "| 上传顺序 | 槽位占位 | 素材 / 关键帧 | 文件路径 / 状态 |",

@@ -1063,4 +1063,70 @@ describe("built CLI", () => {
       expect(symlinkHelp.stdout).toContain("cranefilm");
     }
   }, CLI_TEST_TIMEOUT_MS);
+
+  test("Round 3 F-03 & DRAFT-01: root --version prints 0.1.0 while media select/mark-generated --round execute normally and roughcut draft --dry-run works without jycrypto", async () => {
+    const cliRoot = path.resolve(__dirname, "..");
+    const repoRoot = path.resolve(cliRoot, "..", "..");
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "cranefilm-r3-cli-"));
+    tempRoots.push(tempRoot);
+    await buildCli(cliRoot);
+    const cliEntry = path.join(cliRoot, "dist-cli-test", "index.js");
+
+    // Root --version still prints 0.1.0
+    const verRes = await run(process.execPath, [cliEntry, "--version"], repoRoot);
+    expect(verRes.stdout.trim()).toBe("0.1.0");
+
+    // Help for media select / mark-generated exposes --round instead of conflicting --version
+    const selectHelp = await run(process.execPath, [cliEntry, "media", "select", "--help"], repoRoot);
+    expect(selectHelp.stdout).toContain("--round");
+    expect(selectHelp.stdout).not.toContain("--version <n>");
+    const markHelp = await run(process.execPath, [cliEntry, "media", "mark-generated", "--help"], repoRoot);
+    expect(markHelp.stdout).toContain("--round");
+    expect(markHelp.stdout).not.toContain("--version <n>");
+
+    // Init project + ingest PNG via shot batch-from-images -> test media select --round 1 --dry-run
+    const imgDir = path.join(tempRoot, "imgs");
+    await fs.ensureDir(imgDir);
+    const png = Buffer.from(
+      "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+      "hex"
+    );
+    await fs.writeFile(path.join(imgDir, "01_寒江独钓.png"), png);
+    await run(
+      process.execPath,
+      [cliEntry, "init", "--name", "r3-cli-proj", "--ide", "codex", "--image", "none", "--video", "seedance", "--start-from", "script", "--keyframe-mode", "skip", "--aspect-ratio", "21:9", "--non-interactive"],
+      tempRoot
+    );
+    const projectRoot = path.join(tempRoot, "r3-cli-proj");
+    await run(
+      process.execPath,
+      [cliEntry, "shot", "batch-from-images", imgDir, "--project", projectRoot, "--duration", "5"],
+      repoRoot
+    );
+
+    const selectDry = await run(
+      process.execPath,
+      [cliEntry, "media", "select", "--project", projectRoot, "--target", "镜头-001/关键帧-01", "--round", "1", "--candidate", "1", "--dry-run"],
+      repoRoot
+    );
+    expect(selectDry.stdout.trim()).not.toBe("0.1.0");
+    expect(selectDry.stdout).toContain("v001");
+
+    const markRes = await run(
+      process.execPath,
+      [cliEntry, "media", "mark-generated", "--project", projectRoot, "--shot", "shot-001", "--status", "generated", "--round", "1"],
+      repoRoot
+    );
+    expect(markRes.stdout.trim()).not.toBe("0.1.0");
+
+    // DRAFT-01: roughcut draft --dry-run succeeds without JianYing or jycrypto.exe
+    const draftDry = await run(
+      process.execPath,
+      [cliEntry, "roughcut", "draft", "--project", projectRoot, "--name", "r3-dry-draft", "--dry-run", "--chapter-titles", "--keep-missing-gaps"],
+      repoRoot
+    );
+    expect(draftDry.stdout).toContain("剪映草稿预演");
+    expect(draftDry.stdout).toContain("2560x1080");
+    expect(draftDry.stdout).toContain("章节标题字卡轨=开启");
+  }, CLI_TEST_TIMEOUT_MS);
 });

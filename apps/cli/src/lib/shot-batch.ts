@@ -159,11 +159,12 @@ async function collectInputImages(
   return { images, skipped };
 }
 
-function buildSoundConstraintClause(config: ExtendedProjectConfig | null): string {
+function buildSoundConstraintClause(config: ExtendedProjectConfig | null, groupSuffix?: string): string {
+  const suffix = groupSuffix ?? "";
   const parts: string[] = [];
-  if (config?.video_keep_ambient === true) parts.push("保留自然环境声");
-  if (config?.video_no_music !== false) parts.push("无配乐");
-  if (config?.video_no_subtitle !== false) parts.push("无字幕");
+  if (config?.video_keep_ambient === true && !suffix.includes("环境声")) parts.push("保留自然环境声");
+  if (config?.video_no_music !== false && !suffix.includes("无配乐")) parts.push("无配乐");
+  if (config?.video_no_subtitle !== false && !suffix.includes("无字幕")) parts.push("无字幕");
   return parts.length > 0 ? `。${parts.join("、")}。` : "。";
 }
 
@@ -337,10 +338,11 @@ export async function createShotsFromImages(
       `--duration (${String(durationSeconds)} 秒) 超过项目上限 platforms.video.max_shot_seconds (${String(maxSeconds)} 秒)。`
     );
   }
-  const motionText = options.motionText?.trim() || DEFAULT_BATCH_MOTION_TEXT;
+  const rawMotionText = options.motionText?.trim() || DEFAULT_BATCH_MOTION_TEXT;
+  const motionText = rawMotionText.replace(/[。！？.!?;；]+$/u, "").trim() || DEFAULT_BATCH_MOTION_TEXT;
   const shouldApprove = options.approve !== false;
   const dryRun = options.dryRun === true;
-  const soundClause = buildSoundConstraintClause(extConfig);
+  const soundClause = buildSoundConstraintClause(extConfig, options.groupSuffix);
 
   const { images, skipped } = await collectInputImages(projectRoot, options.sourceDir, options.files);
 
@@ -431,7 +433,16 @@ export async function createShotsFromImages(
       dryRun,
       note: "由 shot batch-from-images 批量导入为本地成品关键帧"
     });
-    const archivedRelativePath = ingestRes.items[0]?.relativePath;
+    const ext = path.extname(imagePath).toLowerCase() || ".png";
+    const archivedRelativePath = dryRun
+      ? path.posix.join(
+          "04_关键帧生成",
+          sceneDirectory,
+          groupDirectory,
+          shotDirName,
+          `${shotDirName}_关键帧-01_v001_c01${ext}`
+        )
+      : ingestRes.items[0]?.relativePath;
 
     let approved = false;
     if (shouldApprove && !dryRun) {

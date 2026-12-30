@@ -71,15 +71,18 @@ describe("shot batch-from-images & media import-batch keyframe/video upgrades", 
       dryRun: true
     });
     expect(dryRun.created).toHaveLength(4);
+    expect(dryRun.created[0]?.archivedRelativePath).toBe(
+      "04_关键帧生成/场-001/镜头组-001/镜头-001_春山烟雨/镜头-001_春山烟雨_关键帧-01_v001_c01.png"
+    );
     expect(await fs.pathExists(path.join(projectRoot, "03_分镜与镜头/场-001"))).toBe(false);
 
     const res = await createShotsFromImages({
       projectRoot,
       sourceDir: imagesDir,
       durationSeconds: 5,
-      motionText: "镜头缓慢平稳微推，水面与雾气轻缓流动",
+      motionText: "镜头缓慢平稳微推，水面与雾气轻缓流动。",
       groupPrefix: "保持古画原有笔触与留白。",
-      groupSuffix: "整体色彩克制沉静。"
+      groupSuffix: "整体色彩克制沉静，无配乐、无字幕。"
     });
     expect(res.dryRun).toBe(false);
     expect(res.assembleOk).toBe(true);
@@ -91,7 +94,12 @@ describe("shot batch-from-images & media import-batch keyframe/video upgrades", 
     // Group shared prefix/suffix inherited into Step 5 prompt sheet
     const step5 = await fs.readFile(path.join(projectRoot, "05_视频生成/00_视频发片提示词总单.md"), "utf8");
     expect(step5).toContain("保持古画原有笔触与留白。");
-    expect(step5).toContain("整体色彩克制沉静。");
+    expect(step5).toContain("整体色彩克制沉静，无配乐、无字幕。");
+    expect(step5).not.toContain("。。");
+    // No duplicate 无配乐、无字幕 appended into storyboard segment when groupSuffix already includes them
+    const sb1 = await fs.readFile(path.join(projectRoot, res.created[0]!.storyboardRelPath), "utf8");
+    expect(sb1).not.toContain("。。");
+    expect(sb1).not.toContain("无配乐、无字幕");
     // No hardcoded character-triview copy when no character-triview asset is bound
     expect(step5).not.toContain("不得改变角色三视图已定的脸型、发型与服装主色。");
     expect(step5).not.toContain("只使用项目内已登记的角色三视图与场景图");

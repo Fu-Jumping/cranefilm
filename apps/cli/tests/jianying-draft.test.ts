@@ -316,6 +316,25 @@ describe("jianying draft（D3 计划与明文构造）", () => {
     expect(plan.segments[1]!.targetStartMicros).toBe(17_000_000);
     expect(plan.totalDurationMicros).toBe(20_000_000);
   });
+
+  test("generateJianyingDraft missing jycrypto points to apps/cli/vendor/README.md and --dry-run hint", async () => {
+    const projectRoot = await createContentProject();
+    const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), "avw-jy-missing-tool-"));
+    tempRoots.push(sandbox);
+    const result = await generateJianyingDraft({
+      projectRoot,
+      jianyingDir: path.join(sandbox, "fake-jy"),
+      jycryptoPath: path.join(sandbox, "missing-jycrypto.exe"),
+      draftsRoot: path.join(sandbox, "drafts"),
+      indexFilePath: path.join(sandbox, "root_meta_info.json"),
+      draftName: "missing-tool-test"
+    });
+    expect(result.ok).toBe(false);
+    const msg = result.issues.map((issue) => issue.message).join("\n");
+    expect(msg).toContain("apps/cli/vendor/README.md");
+    expect(msg).toContain("--dry-run");
+    expect(msg).not.toContain("重新安装");
+  });
 });
 
 /* ---------------------- 真实加密集成（本机有剪映才跑） ---------------------- */

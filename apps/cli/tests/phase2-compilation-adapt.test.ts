@@ -6,14 +6,16 @@ import YAML from "yaml";
 
 import {
   assembleContentTree,
+  autoBlockDrifted,
   collectShotNegativeConstraints,
   loadMaterialIndex,
   shotReferenceAssets
 } from "../src/lib/content-assemble.js";
 import { buildContentTree, renderAutoBlock, renderManualBlock } from "../src/lib/content-tree.js";
 import { createProject } from "../src/lib/init.js";
-import { extractEdlEntries } from "../src/lib/jianying-edl.js";
-import { discoverAnchorAssets } from "../src/lib/libtv/assets.js";
+import { extractEdlEntries, renderJianyingEdlMarkdown } from "../src/lib/jianying-edl.js";
+import { buildLibTvPlan, discoverAnchorAssets } from "../src/lib/libtv/assets.js";
+import { ingestMediaFiles, resolveMediaIngestTarget, selectMediaCandidate } from "../src/lib/media-ingest.js";
 import { extractReferenceAssets, findMissingCharacterTriViews } from "../src/lib/reference-assets.js";
 import type { Platform } from "../src/lib/types.js";
 import { verifyProject } from "../src/lib/verify.js";
@@ -478,5 +480,309 @@ describe("Phase 2 compilation & data-driven adaptation regressions", () => {
       ])
     );
     expect(overviewGlobalEntries.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("Round 3 F-01/F-02/F-07: ingested style & scale images emit zero ghost tokens, keep scale purpose (not 三视图), pass verify, and align Step 5 slots", async () => {
+    const projectRoot = await createTempProject({
+      name: "r3-f01-f02-f07",
+      imagePlatform: "midjourney",
+      videoPlatform: "seedance",
+      extraConfig: { aspect_ratio: "21:9", style_mode: "reference" }
+    });
+    const externalDir = path.join(path.dirname(projectRoot), "ext-refs");
+    await fs.ensureDir(externalDir);
+    const stylePng = path.join(externalDir, "style.png");
+    const scalePng = path.join(externalDir, "scale.png");
+    await fs.writeFile(stylePng, MINIMAL_PNG);
+    await fs.writeFile(scalePng, MINIMAL_PNG);
+
+    const styleDir = path.join(projectRoot, "02_世界设定", "风格", "北欧暗调写实");
+    const charDir = path.join(projectRoot, "02_世界设定", "角色", "探险者");
+    await fs.ensureDir(styleDir);
+    await fs.ensureDir(charDir);
+    await fs.writeFile(
+      path.join(styleDir, "00_北欧暗调写实.md"),
+      [
+        "# 北欧暗调写实",
+        "",
+        "- ID：sty-1a2b3c4d5e6f708192a3b4c5",
+        "- 风格参考图：@北欧暗调写实风格图",
+        "- 画面中必须避免的内容：霓虹紫光",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(charDir, "00_探险者.md"),
+      [
+        "# 探险者",
+        "",
+        "- ID：chr-0f1e2d3c4b5a69788796a5b4",
+        "- 主角色：否",
+        "- 参考图：@探险者比例尺图",
+        "- 画面中必须避免的内容：不得转身露正脸",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // F-02: all non-face generic suffixes preserve real purpose and NEVER coerce character refs to 三视图
+    expect(await resolveMediaIngestTarget(projectRoot, "@探险者背影图")).toMatchObject({
+      category: "character",
+      objectId: "探险者",
+      purpose: "背影图"
+    });
+    expect(await resolveMediaIngestTarget(projectRoot, "@探险者设定图")).toMatchObject({
+      category: "character",
+      objectId: "探险者",
+      purpose: "设定图"
+    });
+    expect(await resolveMediaIngestTarget(projectRoot, "@探险者参考图")).toMatchObject({
+      category: "character",
+      objectId: "探险者",
+      purpose: "参考图"
+    });
+
+    await ingestMediaFiles({ projectRoot, targets: ["@北欧暗调写实风格图"], files: [stylePng] });
+    const scaleIngest = await ingestMediaFiles({ projectRoot, targets: ["@探险者比例尺图"], files: [scalePng] });
+    expect(scaleIngest.items[0]?.relativePath).toContain("探险者_比例尺图_v001_c01.png");
+    expect(scaleIngest.items[0]?.relativePath).not.toContain("_三视图_");
+
+    await selectMediaCandidate({ projectRoot, target: "@北欧暗调写实风格图", version: 1, candidate: 1 });
+    await selectMediaCandidate({ projectRoot, target: "@探险者比例尺图", version: 1, candidate: 1 });
+
+    const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001_巨兽盘点");
+    const groupDir = path.join(sceneDir, "镜头组-001_冰原");
+    const shotDir = path.join(groupDir, "镜头-001_芬里尔");
+    await fs.ensureDir(shotDir);
+    await fs.writeFile(
+      path.join(sceneDir, "00_场总览.md"),
+      "# 场-001：巨兽盘点\n\n" + renderAutoBlock("场镜头组表", "| 镜头组 | 内容 | 镜头数 | 打开 |\n| --- | --- | --- | --- |") + "\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(groupDir, "00_镜头组总览.md"),
+      [
+        "# 镜头组-001：冰原",
+        "",
+        renderAutoBlock("组镜头表", "| 顺序 | 镜头 | 内容 | 分镜数 | 打开 |\n| --- | --- | --- | --- | --- |"),
+        "",
+        renderManualBlock("组公共前段", "采用 @北欧暗调写实风格图 与 @探险者比例尺图 作为统一基准。"),
+        "",
+        renderManualBlock("组公共后段", "无配乐、无字幕。"),
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "00_镜头-001.md"),
+      [
+        "# 镜头 001：芬里尔",
+        "",
+        "- 观看顺序：1",
+        "- 目标时长：8 秒",
+        "",
+        renderAutoBlock("分镜速览", "（待整理）"),
+        "",
+        renderAutoBlock("图片提示词", "（待整理）"),
+        "",
+        renderManualBlock("视频提示词前段", ""),
+        "",
+        renderManualBlock("整镜介绍", "冰原巨狼静立。"),
+        "",
+        renderAutoBlock("镜头段拼装", "（待整理）"),
+        "",
+        renderManualBlock("视频提示词后段", ""),
+        "",
+        renderAutoBlock("完整视频提示词预览", "```text\n（待整理）\n```"),
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "分镜-01.md"),
+      [
+        "# 分镜-01",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **画面与动作**：风雪中 @探险者比例尺图 背对镜头仰望巨狼。",
+        "- **分镜时长**：8 秒",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：巨狼抬头",
+        "",
+        "```text",
+        "暗调史诗写实纪录片电影剧照质感，采用 @北欧暗调写实风格图 的冷灰与低饱和苔绿色板及雾气纵深。冰封荒原玄武岩裂隙之中，极远景低角度仰拍一头如山岳般庞大的深灰色巨狼，毛发覆满霜雪，前景左下角站立一名背对镜头的现代人类探险者 @探险者比例尺图，身穿深褐色风雪斗篷，手提微弱暖黄油灯，全程背影不露正脸，阴沉天光穿透薄雾勾勒肩背轮廓，景深清晰，空气颗粒自然逼真，构图宽阔沉静。",
+        "```",
+        "",
+        "```text",
+        "Epic dark realistic documentary film still, colossal wolf atop frosted basalt cliff, tiny back-view explorer with dim lantern in foreground bottom-left, cold gray-moss mist, 21:9 wide angle. Avoid: cartoon, neon",
+        "```",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：极远景低角度缓慢推进，前景 @探险者比例尺图 保持背影静止，巨狼缓缓呼出白雾，风雪低沉。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    // INIT-01 / F-06: unhashed header-only table & （待整理） auto blocks refresh without --force
+    const assembled = await assembleContentTree(projectRoot);
+    expect(assembled.ok).toBe(true);
+
+    const step4 = await fs.readFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
+    const step5 = await fs.readFile(path.join(projectRoot, "05_视频生成", "00_视频发片提示词总单.md"), "utf8");
+    // F-01: zero ghost tokens
+    expect(step4).not.toContain("@北欧暗调写实_风格图");
+    expect(step4).not.toMatch(/(?<![A-Za-z0-9_\u4e00-\u9fa5])@风格图/u);
+    expect(step5).not.toContain("@北欧暗调写实_风格图");
+    expect(step5).not.toContain("@探险者三视图");
+    // F-07: no character-triview copy injected for 主角色：否 scale figure
+    expect(step5).not.toContain("不得改变角色三视图已定的脸型、发型与服装主色");
+    // MJ-01 / F-04: inline . Avoid: converted to --no
+    expect(step4).toContain("--no cartoon, neon --v 8.2 --ar 21:9 --style raw");
+    expect(step4).not.toContain("Avoid:");
+
+    // F-01: Step 5 素材上传顺序 count matches 画布执行卡 {{Mixed N}} slot count
+    const uploadOrderMatch = step5.match(/\| 素材上传顺序 \| ([^|]+) \|/u);
+    expect(uploadOrderMatch).not.toBeNull();
+    const uploadOrderCount = uploadOrderMatch![1]!.trim().split("、").filter(Boolean).length;
+    const mixedMatches = [...step5.matchAll(/`\{\{Mixed \d+\}\}`/gu)];
+    expect(mixedMatches).toHaveLength(uploadOrderCount);
+
+    // F-02: libtv plan locates @探险者比例尺图 on disk
+    const libtvPlan = await buildLibTvPlan(projectRoot);
+    const scaleAnchor = libtvPlan.anchors.find((a) => a.token === "@探险者比例尺图");
+    expect(scaleAnchor?.localPath).toBeTruthy();
+    expect(scaleAnchor?.localPath?.replace(/\\/gu, "/")).toContain("探险者_比例尺图_v001_c01.png");
+
+    // Full verify passes with zero errors
+    const verification = await verifyProject({ projectRoot, ide: "codex", pack: "official-ai-video" });
+    expect(verification.issues).toEqual([]);
+    expect(verification.ok).toBe(true);
+  });
+
+  test("Round 3 EDL-01/EDL-02/MJ-01/INIT-01: scene 六、共同要求 extracted globally, title card beats fade, BGM has its own category, inline 避免: converts, and manual edits stay guarded", async () => {
+    const projectRoot = await createTempProject({
+      name: "r3-edl-mj-init",
+      imagePlatform: "midjourney",
+      videoPlatform: "seedance",
+      extraConfig: { aspect_ratio: "21:9" }
+    });
+    const sceneDir = path.join(projectRoot, "03_分镜与镜头", "场-001_盘点");
+    const groupDir = path.join(sceneDir, "镜头组-001_巨兽");
+    const shotDir = path.join(groupDir, "镜头-001_芬里尔");
+    await fs.ensureDir(shotDir);
+    await fs.writeFile(
+      path.join(sceneDir, "00_场总览.md"),
+      [
+        "# 场-001：盘点",
+        "",
+        "## 六、共同要求",
+        "",
+        "- 片头叠加合集总标题字卡：《北欧神话巨兽体型盘点｜典籍与现代视觉补全对照》，黑场渐亮 1.2 秒进入镜头 001。",
+        "- 全片铺设低沉宏大无歌词北欧氛围管弦乐 BGM，音量 35%，开头淡入 1.5 秒、结尾淡出 2.0 秒。",
+        "- 4 个镜头之间统一使用 0.8 秒叠化转场。",
+        "",
+        renderAutoBlock("场镜头组表", "| 镜头组 | 内容 | 镜头数 | 打开 |\n| --- | --- | --- | --- |"),
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(groupDir, "00_镜头组总览.md"),
+      "# 镜头组-001：巨兽\n\n" + renderAutoBlock("组镜头表", "（待刷新）") + "\n",
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "00_镜头-001.md"),
+      [
+        "# 镜头 001：芬里尔",
+        "",
+        "- 观看顺序：1",
+        "- 目标时长：8 秒",
+        "",
+        "## 六、共同要求",
+        "",
+        "- 章节标题：左上角显示「壹 · 芬里尔」字卡，停留 2 秒后淡出。",
+        "- 结尾转场：末帧 1.5 秒渐暗切黑并同步古琴 BGM 淡出。",
+        "",
+        renderAutoBlock("分镜速览", "（待刷新）"),
+        "",
+        renderAutoBlock("图片提示词", "（待刷新）"),
+        "",
+        renderManualBlock("视频提示词前段", ""),
+        "",
+        renderAutoBlock("镜头段拼装", "（待刷新）"),
+        "",
+        renderManualBlock("视频提示词后段", "无配乐、无字幕。"),
+        "",
+        renderAutoBlock("完整视频提示词预览", "```text\n（待刷新）\n```"),
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+    await fs.writeFile(
+      path.join(shotDir, "分镜-01.md"),
+      [
+        "# 分镜-01",
+        "",
+        "## 一、本段正文（画面与动作）",
+        "",
+        "- **画面与动作**：巨狼立于冰崖。",
+        "- **分镜时长**：8 秒",
+        "",
+        "## 二、关键帧",
+        "",
+        "#### 关键帧 01",
+        "",
+        "- 对应分镜：分镜 1",
+        "- 关键时刻：冰崖凝视",
+        "",
+        "```text",
+        "暗调史诗写实电影剧照，清晨高寒冰崖上巨狼俯视下方峡谷，厚重玄武岩覆盖冰霜，冷灰天光从低云透出，前中后景层次分明，远处山峰逐渐隐入淡灰雾气中，整体空气感冷冽真实，质感细腻自然，没有多余装饰，保持宽幅电影构图与充足留白，岩壁纹理粗糙真实，风雪粒子微弱漂浮。",
+        "```",
+        "",
+        "```text",
+        "Dark realistic wolf on icy basalt cliff, wide cinematic mist, subtle snow drift. 避免: anime, watermark",
+        "```",
+        "",
+        "## 三、视频提示词片段",
+        "",
+        "```text",
+        "镜头1：缓慢推进，风雪轻掠，无配乐、无字幕。",
+        "```",
+        ""
+      ].join("\n"),
+      "utf8"
+    );
+
+    const assembled = await assembleContentTree(projectRoot);
+    expect(assembled.ok).toBe(true);
+
+    const step4 = await fs.readFile(path.join(projectRoot, "04_关键帧生成", "00_图片发片提示词总单.md"), "utf8");
+    expect(step4).toContain("--no anime, watermark --v 8.2 --ar 21:9 --style raw");
+
+    const tree = await buildContentTree(projectRoot);
+    const entries = await extractEdlEntries(projectRoot, tree);
+    expect(entries.some((e) => e.shotId === "全局" && e.description.includes("北欧氛围管弦乐") && e.category === "配乐/BGM")).toBe(true);
+    expect(entries.some((e) => e.shotId === "全局" && e.description.includes("0.8 秒叠化转场") && e.category === "转场/叠化")).toBe(true);
+    expect(entries.some((e) => e.description.includes("章节标题") && e.category === "日期/字幕/片名")).toBe(true);
+    expect(entries.some((e) => e.description.includes("渐暗切黑") && e.category === "黑场/渐亮/切黑")).toBe(true);
+    expect(renderJianyingEdlMarkdown(entries)).toContain("配乐/BGM");
+
+    // INIT-01 negative guard: unhashed user data rows or prose still trigger manual drift
+    expect(autoBlockDrifted("| 镜头组 | 内容 | 镜头数 | 打开 |\n| --- | --- | --- | --- |")).toBe(false);
+    expect(autoBlockDrifted("（待生成）")).toBe(false);
+    expect(autoBlockDrifted("人工补充正文")).toBe(true);
+    expect(autoBlockDrifted("| 镜头组 | 内容 | 镜头数 | 打开 |\n| --- | --- | --- | --- |\n| 镜头组-001 | 用户手写 | 2 | 打开 |")).toBe(true);
   });
 });

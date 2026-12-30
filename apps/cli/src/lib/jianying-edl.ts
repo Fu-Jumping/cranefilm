@@ -19,7 +19,7 @@ const SKIPPED_H2_PATTERN =
   /^##\s+(?:文件用途|对应剧本|目前状态|内容顺序|本场[“"']?一图一标记|本场关键帧|二[、.．]?\s*关键帧|四[、.．]?\s*参考图|五[、.．]?\s*对应剧本|七[、.．]?\s*维护信息)/u;
 
 const SHOT_PRIMARY_H2_PATTERN = /^##\s+(?:六[、.．]?\s*共同要求|.*(?:剪映|后期|剪辑))/u;
-const OVERVIEW_DEDICATED_H2_PATTERN = /^##\s+.*(?:剪映|后期|剪辑|必须衔接)/u;
+const OVERVIEW_DEDICATED_H2_PATTERN = /^##\s+(?:六[、.．]?\s*共同要求|.*(?:剪映|后期|剪辑|必须衔接))/u;
 
 const IGNORED_BLOCKQUOTE_PATTERN =
   /^\s*>\s*(?:\*\*)?(?:所属镜头|目标时长|这一镜讲什么|严格遵循|本段没有单独关键帧|沿用哪一张关键帧|按需选点判定|当前结果|一场戏的入口|这一场|这一组|本文件由|素材版本)/u;
@@ -52,10 +52,23 @@ function classifyEdlCategory(text: string): EdlEntry["category"] {
   ) {
     return "片段拼贴复用";
   }
-  if (/黑场|黑场[^。；;\n]{0,18}(?:渐亮|亮起|淡入)|渐亮过渡|淡入淡出|淡出|切黑/u.test(clean)) {
+  if (/黑场|切黑/u.test(clean)) {
     return "黑场/渐亮/切黑";
   }
-  if (/日期字幕|日期小字|章节标题|字卡|角标|(?:素白[^，。；;\n]{0,8}|[“「][^”」]{1,12}[”」]\s*)(?:字样|小字)|片名|(?<!无)字幕/u.test(clean)) {
+  if (
+    /日期字幕|日期小字|章节标题|字卡|角标|(?:素白[^，。；;\n]{0,8}|[“「][^”」]{1,12}[”」]\s*)(?:字样|小字)|片名/u.test(
+      clean
+    )
+  ) {
+    return "日期/字幕/片名";
+  }
+  if (/(?<!无)背景音乐|(?<!无)\bBGM\b|(?<!无)配乐/iu.test(clean)) {
+    return "配乐/BGM";
+  }
+  if (/渐亮过渡|淡入淡出|淡出/u.test(clean)) {
+    return "黑场/渐亮/切黑";
+  }
+  if (/(?<!无)字幕/u.test(clean)) {
     return "日期/字幕/片名";
   }
   if (/叠化|转场/u.test(clean)) {
@@ -88,7 +101,7 @@ function extractQuotedSubtitles(text: string): string[] {
       found.push(trimmed);
     }
   };
-  for (const m of text.matchAll(/《([^》]{1,20})》/gu)) {
+  for (const m of text.matchAll(/《([^》]{1,40})》/gu)) {
     if (m[1]) add(m[1]);
   }
   for (const m of text.matchAll(/[“「]([^”」]{2,12})[”」]\s*(?:日期|素白)?(?:小字|字样|字幕|片名)/gu)) {
@@ -484,7 +497,7 @@ export async function extractEdlEntries(projectRoot: string, tree: ContentTree):
 
     // 2) 总览未指名镜头的叙事回退条目（priority >= 3 且无明确镜头编号）：
     //    若同场更高优先级条目已覆盖相同字幕/片名或相同后期类别/主题，则不再重复挂载到首镜。
-    if (cand.priority >= 3 && !cand.explicitShotRef) {
+    if (cand.priority >= 4 && !cand.explicitShotRef) {
       const higherInScene = existingForScene.filter((e) => e.priority < cand.priority);
       if (higherInScene.length > 0) {
         if (cand.quotedSubtitles.length > 0) {
@@ -555,6 +568,7 @@ export function renderJianyingEdlMarkdown(entries: readonly EdlEntry[]): string 
     "转场/叠化",
     "黑场/渐亮/切黑",
     "日期/字幕/片名",
+    "配乐/BGM",
     "片段拼贴复用",
     "后期包装"
   ];

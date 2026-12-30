@@ -1045,7 +1045,7 @@ export async function generateJianyingDraft(options: GenerateDraftOptions): Prom
   if (!(await fs.pathExists(options.jycryptoPath))) {
     issues.push({
       code: "jianying-draft-error",
-      message: "找不到加解密工具「" + options.jycryptoPath + "」；工具随 CLI 分发（apps/cli/vendor/win-x64/jycrypto.exe），缺失请重新安装或用 --jycrypto 指定路径。",
+      message: "找不到加解密工具「" + options.jycryptoPath + "」；本仓库不随源码附带预编译 jycrypto.exe，请按 apps/cli/vendor/README.md 在本机编译生成，或用 --jycrypto 指定路径（也可加 --dry-run 仅预演时间线计划）。",
       path: options.jycryptoPath
     });
     return fail(null);
@@ -1462,6 +1462,48 @@ export function renderJianyingDraftSummary(result: DraftResult): string {
     lines.push("需要注意 " + String(result.issues.length) + " 条：");
     for (const issue of result.issues) {
       lines.push("  ! [" + issue.code + "] " + issue.message);
+    }
+  }
+  return lines.join("\n");
+}
+
+/** 干跑预演摘要：无需剪映或 jycrypto.exe，预览画布尺寸、时间线顺序、缺口与可选音轨/字卡轨。 */
+export function renderJianyingDraftDryRunSummary(input: {
+  plan: DraftPlan;
+  canvas: { width: number; height: number };
+  keepMissingGaps?: boolean;
+  bgmFileName?: string;
+  chapterTitles?: boolean;
+}): string {
+  const lines: string[] = [
+    "剪映草稿预演（未写入任何文件）：" + input.plan.draftName,
+    "画布尺寸：" + String(input.canvas.width) + "x" + String(input.canvas.height) + (input.keepMissingGaps ? "（保留缺素材空位）" : ""),
+    "可选轨道：BGM=" + (input.bgmFileName ?? "无") + " ｜ 章节标题字卡轨=" + (input.chapterTitles ? "开启" : "关闭")
+  ];
+  for (const segment of input.plan.segments) {
+    const startSec = (segment.targetStartMicros / 1_000_000).toFixed(1);
+    const endSec = ((segment.targetStartMicros + segment.durationMicros) / 1_000_000).toFixed(1);
+    lines.push(
+      "  " +
+        String(segment.row.cutOrder).padStart(2, " ") +
+        ". " +
+        segment.row.shotKey +
+        "｜" +
+        (segment.row.videoFile ?? "—") +
+        "｜" +
+        startSec +
+        "s–" +
+        endSec +
+        "s"
+    );
+  }
+  lines.push(
+    "合计 " + (input.plan.totalDurationMicros / 1_000_000).toFixed(1) + " 秒（" + String(input.plan.segments.length) + " 段）"
+  );
+  if (input.plan.skipped.length > 0) {
+    lines.push("跳过 " + String(input.plan.skipped.length) + " 个镜头：");
+    for (const skip of input.plan.skipped) {
+      lines.push("  - " + skip.shotKey + "：" + skip.reason);
     }
   }
   return lines.join("\n");

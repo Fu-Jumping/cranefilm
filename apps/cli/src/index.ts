@@ -113,10 +113,14 @@ import { withProjectFileLock } from "./lib/project-file-lock.js";
 import { initReviewBaseline, listReviewAnnotations, pushReviewBatch } from "./lib/review-queue.js";
 import { checkRoughCutPlan, exportMediaPack, refreshRoughCutPlan, renderRoughCutSummary } from "./lib/roughcut.js";
 import {
+  aspectRatioToCanvasSize,
+  buildDraftPlan,
+  defaultDraftName,
   defaultJianyingIndexFilePath,
   discoverJianyingDir,
   draftsRootFromIndex,
   generateJianyingDraft,
+  renderJianyingDraftDryRunSummary,
   renderJianyingDraftSummary
 } from "./lib/jianying-draft.js";
 
@@ -1287,7 +1291,7 @@ mediaCommand
   .description("显式人工确认审核通过并选用指定候选（覆盖镜头关键帧、镜头视频与设定参考图；校验本地文件存在与 SHA-256）")
   .requiredOption("--project <path>")
   .requiredOption("--target <target>", "目标，如 镜头-001/关键帧-01、镜头-001、@场景名场景图、keyframe:shot-001/keyframe-01")
-  .option("--version <n>", "候选版本号（>= 1 的整数；省略则自动选最新已下载候选）")
+  .option("--round <n>", "候选轮次号（>= 1 的整数；省略则自动选最新已下载候选）")
   .option("--candidate <n>", "同轮候选号（>= 1 的整数；省略则自动选最新已下载候选）")
   .option("--note <text>", "可选的审核选用备注")
   .option("--dry-run", "只预览将选用的候选与文件哈希，不写盘", false)
@@ -1295,7 +1299,7 @@ mediaCommand
   .action((options, command) => runCliAction(async () => {
     const jsonMode = isJsonEnabled(command);
     const projectRoot = path.resolve(options.project);
-    const version = parseOptionalPositiveIntegerOption(options.version, "version");
+    const version = parseOptionalPositiveIntegerOption(options.round, "round");
     const candidate = parseOptionalPositiveIntegerOption(options.candidate, "candidate");
     const runSelect = () =>
       selectMediaCandidate({
@@ -1387,12 +1391,12 @@ mediaCommand
   .requiredOption("--shot <id>", "镜头编号，如 shot-001、shot-007a、镜头-001")
   .option("--status <status>", "passed, generated, or failed", "passed")
   .option("--credits <n>", "本次生成的积分消耗（非负数字）")
-  .option("--version <n>", "指定回写的版本号（>= 1 的整数）")
+  .option("--round <n>", "指定回写的轮次号（>= 1 的整数）")
   .option("--note <text>", "写入候选说明的补充文字")
   .action((options, command) => runCliAction(async () => {
     const status = parseShotVideoStatus(options.status);
     const credits = parseNonNegativeNumber(options.credits, "credits");
-    const version = parseOptionalPositiveVersion(options.version);
+    const version = parseOptionalPositiveVersion(options.round);
     const projectRoot = path.resolve(options.project);
     await assertExistingNonSymlinkDirectory(projectRoot, "Project root");
     const result = await withProjectFileLock(projectRoot, "project-write", () =>
@@ -1887,7 +1891,7 @@ shotCommand
   .option("--scene <id>", "目标场编号（如 scene-001 或 场-001；默认复用首场或新建 场-001）")
   .option("--group <id>", "目标镜头组编号（如 group-001 或 镜头组-001；默认复用首组或新建 镜头组-001）")
   .option("--duration <seconds>", "每镜默认时长（整数秒，须 <= platforms.video.max_shot_seconds；默认 5）")
-  .option("--motion <text>", "统一的克制运镜提示语（写入各镜分镜视频提示词）")
+  .option("--motion <text>", "统一的克制运镜提示语（自动附带项目默认声音约束如无配乐/无字幕，若 --group-suffix 已写明则不重复追加）")
   .option("--group-prefix <text>", "可选：写入镜头组总览「组公共前段」人工区块，自动拼入本组各镜视频提示词")
   .option("--group-suffix <text>", "可选：写入镜头组总览「组公共后段」人工区块，自动拼入本组各镜视频提示词")
   .option("--no-approve", "仅收编关键帧，暂不标记已审选用")
@@ -1988,19 +1992,68 @@ roughcutCommand
 
 roughcutCommand
   .command("draft")
-  .description("Generate a native JianYing 11.6 draft (D3) from the rough-cut plan: fresh ids, encrypted via the bundled jycrypto tool, registered in root_meta_info.json")
+  .description("Generate a native JianYing 11.6 draft (D3) from the rough-cut plan: fresh ids, encrypted via locally built jycrypto (see apps/cli/vendor/README.md), registered in root_meta_info.json")
   .requiredOption("--project <path>")
   .option("--name <name>", "Draft name shown in JianYing (default avw-draft-<timestamp>)")
   .option("--jianying-dir <path>", "JianYing version directory containing videoeditor.dll (default: auto-discover; override with AVW_JIANYING_DIR)")
   .option("--drafts-root <path>", "JianYing drafts root directory (default: derived from the draft index)")
   .option("--index-file <path>", "Path of root_meta_info.json (default: %LOCALAPPDATA%\\JianyingPro\\...\\root_meta_info.json)")
-  .option("--jycrypto <path>", "Path of the bundled jycrypto.exe (default: vendor/win-x64 next to the CLI)")
+  .option("--jycrypto <path>", "Path of locally built jycrypto.exe (default: vendor/win-x64 next to the CLI; see apps/cli/vendor/README.md)")
   .option("--width <n>", "Canvas width override (default: derived from project aspect_ratio)")
   .option("--height <n>", "Canvas height override (default: derived from project aspect_ratio)")
   .option("--keep-missing-gaps", "Preserve black-gap timeline slots for missing shots instead of collapsing them", false)
   .option("--bgm <path>", "Optional background music audio file copied into draft materials/audio/")
   .option("--chapter-titles", "Add a text track with short chapter title cards at the start of each segment", false)
+  .option("--dry-run", "Only preview timeline plan, canvas size, and optional tracks without requiring JianYing or jycrypto.exe", false)
+  .option("--json", "Output structured JSON in --dry-run mode", false)
   .action((options, command) => runCliAction(async () => {
+    const projectRoot = path.resolve(options.project);
+    const canvasWidth = parseOptionalPositiveIntegerOption(options.width, "width");
+    const canvasHeight = parseOptionalPositiveIntegerOption(options.height, "height");
+    const bgmPath = options.bgm !== undefined ? path.resolve(options.bgm) : undefined;
+    if (options.dryRun === true) {
+      if (bgmPath !== undefined && !fs.existsSync(bgmPath)) {
+        throw new CliUserError(`找不到背景音乐文件：${bgmPath}`, undefined, "jianying-draft-error");
+      }
+      const { config } = await readProjectConfig(projectRoot);
+      const defaultCanvas = aspectRatioToCanvasSize(config?.aspect_ratio);
+      const canvas = {
+        width: canvasWidth ?? defaultCanvas.width,
+        height: canvasHeight ?? defaultCanvas.height
+      };
+      const draftName = options.name ?? defaultDraftName();
+      const plan = await buildDraftPlan(projectRoot, draftName, {
+        keepMissingGaps: options.keepMissingGaps === true
+      });
+      if (isJsonEnabled(command)) {
+        console.log(
+          JSON.stringify(
+            {
+              dryRun: true,
+              draftName,
+              canvas,
+              keepMissingGaps: options.keepMissingGaps === true,
+              bgm: bgmPath ? path.basename(bgmPath) : null,
+              chapterTitles: options.chapterTitles === true,
+              plan
+            },
+            null,
+            2
+          )
+        );
+        return;
+      }
+      console.log(
+        renderJianyingDraftDryRunSummary({
+          plan,
+          canvas,
+          keepMissingGaps: options.keepMissingGaps === true,
+          ...(bgmPath ? { bgmFileName: path.basename(bgmPath) } : {}),
+          chapterTitles: options.chapterTitles === true
+        })
+      );
+      return;
+    }
     const jianyingDir = options.jianyingDir !== undefined ? path.resolve(options.jianyingDir) : discoverJianyingDir();
     if (jianyingDir === null) {
       throw new CliUserError(
@@ -2031,10 +2084,8 @@ roughcutCommand
     const jycryptoPath = options.jycrypto !== undefined
       ? path.resolve(options.jycrypto)
       : fs.existsSync(defaultJycrypto) ? defaultJycrypto : fallbackJycrypto;
-    const canvasWidth = parseOptionalPositiveIntegerOption(options.width, "width");
-    const canvasHeight = parseOptionalPositiveIntegerOption(options.height, "height");
     const result = await generateJianyingDraft({
-      projectRoot: path.resolve(options.project),
+      projectRoot,
       jianyingDir,
       jycryptoPath,
       draftsRoot,
@@ -2043,7 +2094,7 @@ roughcutCommand
       ...(canvasWidth !== undefined ? { canvasWidth } : {}),
       ...(canvasHeight !== undefined ? { canvasHeight } : {}),
       ...(options.keepMissingGaps === true ? { keepMissingGaps: true } : {}),
-      ...(options.bgm !== undefined ? { bgmPath: path.resolve(options.bgm) } : {}),
+      ...(bgmPath !== undefined ? { bgmPath } : {}),
       ...(options.chapterTitles === true ? { chapterTitles: true } : {})
     });
     console.log(renderJianyingDraftSummary(result));

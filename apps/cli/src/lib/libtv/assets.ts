@@ -207,7 +207,9 @@ function findEntityFolderImage(
           ? "道具图"
           : token.kind === "style-image"
             ? "风格图"
-            : "";
+            : token.kind === "reference-image"
+              ? (token.token.match(/(?:参考图|背影图|比例尺图|设定图)$/u)?.[0] ?? "")
+              : "";
   const underscoreIndex = token.name.indexOf("_");
   const variantPart = underscoreIndex >= 0 ? token.name.slice(underscoreIndex + 1).trim() : "";
   const variantKey = variantPart ? normalizeAssetMatchKey(variantPart) : "";
