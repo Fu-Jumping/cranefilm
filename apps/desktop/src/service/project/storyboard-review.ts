@@ -218,6 +218,10 @@ export interface StoryboardGroupView {
   sceneId: string;
   name: string;
   overviewRelPath: string;
+  overviewSha256?: string;
+  sharedPromptBefore?: string;
+  sharedPromptAfter?: string;
+  sharedNegatives?: string;
   shotCount: number;
   pendingCount: number;
   shots: StoryboardShotView[];
@@ -276,12 +280,14 @@ const CATEGORY_LABELS: Record<StoryboardReferenceItem["category"], string> = {
 const TOKEN_CATEGORY: Partial<Record<ReferenceAssetToken["kind"], StoryboardReferenceItem["category"]>> = {
   "character-triview": "character",
   "scene-image": "scene",
+  "prop-image": "prop",
+  "style-image": "style",
 };
 
 function normalizeReferenceName(value: string): string {
   return value
     .trim()
-    .replace(/(?:\s*[·•\-—]\s*)?(?:三视图|场景图|道具图|风格图)$/u, "")
+    .replace(/(?:\s*[·•\-—]\s*)?(?:三视图|场景图|道具图|风格图|背影图|比例尺图|设定图|参考图)$/u, "")
     .trim();
 }
 
@@ -293,12 +299,17 @@ export function referenceIdentityMatches(
   token: Pick<ReferenceAssetToken, "name" | "kind">,
   record: { displayName: string; category: StoryboardReferenceItem["category"] },
 ): boolean {
-  if (TOKEN_CATEGORY[token.kind] !== record.category) return false;
+  if (token.kind === "reference-image") {
+    const allowed: readonly StoryboardReferenceItem["category"][] = ["character", "scene", "prop", "style"];
+    if (!allowed.includes(record.category)) return false;
+  } else if (TOKEN_CATEGORY[token.kind] !== record.category) {
+    return false;
+  }
   const expected = normalizeReferenceName(token.name);
   return expected.length > 0 && normalizeReferenceName(record.displayName) === expected;
 }
 
-/** 引用类型对应素材用途：三视图引用认角色三视图/foundation/character-triview，场景图引用认场景图/scene-foundation/scene-image，不能靠遍历顺序挑同名的其他用途图。 */
+/** 引用类型对应素材用途：按后缀或通用设定类别匹配，不能靠遍历顺序挑同名的其他用途图。 */
 export function referencePurposeMatches(token: Pick<ReferenceAssetToken, "kind">, purpose: string): boolean {
   const trimmed = purpose.trim();
   const lower = trimmed.toLowerCase();
@@ -307,6 +318,24 @@ export function referencePurposeMatches(token: Pick<ReferenceAssetToken, "kind">
   }
   if (token.kind === "scene-image") {
     return trimmed.includes("场景图") || lower === "scene-foundation" || lower === "scene-image";
+  }
+  if (token.kind === "prop-image") {
+    return trimmed.includes("道具图") || lower === "prop" || lower === "prop-image" || trimmed.includes("参考图");
+  }
+  if (token.kind === "style-image") {
+    return trimmed.includes("风格图") || lower === "style" || lower === "style-image" || trimmed.includes("参考图");
+  }
+  if (token.kind === "reference-image") {
+    return (
+      trimmed.includes("背影图")
+      || trimmed.includes("比例尺图")
+      || trimmed.includes("设定图")
+      || trimmed.includes("参考图")
+      || lower === "foundation"
+      || lower === "scene-foundation"
+      || lower === "prop"
+      || lower === "style"
+    );
   }
   return false;
 }
@@ -476,13 +505,25 @@ async function resolveEntityMediaStatus(
 }
 
 function isTokenDeclaredInStep2(token: ReferenceAssetToken, catalog: Step2SettingsCatalog): boolean {
-  const targetCategory = TOKEN_CATEGORY[token.kind];
-  if (!targetCategory) return false;
   const expectedName = normalizeReferenceName(token.name);
+  const targetCategory = TOKEN_CATEGORY[token.kind];
+  if (token.kind === "reference-image") {
+    return catalog.entities.some(
+      (entity) => normalizeReferenceName(entity.name) === expectedName || entity.raw.includes(token.token),
+    );
+  }
+  if (!targetCategory) return false;
   return catalog.entities.some((entity) =>
     ENTITY_CATEGORY_TO_REF_CATEGORY[entity.category] === targetCategory &&
     (normalizeReferenceName(entity.name) === expectedName || entity.raw.includes(token.token)),
   );
+}
+
+function unwrapOptionalFence(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:text|markdown|md)?\r?\n([\s\S]*?)\r?\n```$/u);
+  return (match ? match[1]! : trimmed).trim();
 }
 
 function formatShotNumberLabel(shotId: string): string {
@@ -692,21 +733,31 @@ async function referenceCategories(
     });
   }
 
-  // 2. 兼容传统 `@名称三视图 / @名称场景图` 引用声明。
+  // 2. 兼容传统 `@名称三视图 / @名称场景图 / @名称道具图 / @名称风格图 / @名称背影图 / @名称比例尺图 / @名称设定图 / @名称参考图` 引用声明。
   for (const token of tokens) {
-    const category = TOKEN_CATEGORY[token.kind];
-    if (!category) continue;
+    const fixedCategory = TOKEN_CATEGORY[token.kind];
+    if (!fixedCategory && token.kind !== "reference-image") continue;
     const normalizedTokenName = normalizeReferenceName(token.name);
-    if (resolvedEntityKeys.has(`${category}:${normalizedTokenName}`)) continue;
     const identityKey = matches.byToken.get(token.token) ?? null;
     const item = identityKey === null ? undefined : entries.find((entry) => entry.item.identityKey === identityKey)?.item;
-    // 传统 @名称三视图 / @名称场景图 没有素材记录时，仍可从 Step 2 声明解析实体身份，供界面行内解绑。
-    const declaredEntity = item === undefined
+    const matchedEntityForGeneric = !fixedCategory
       ? step2Catalog.entities.find((entity) =>
-          ENTITY_CATEGORY_TO_REF_CATEGORY[entity.category] === category &&
-          normalizeReferenceName(entity.name) === normalizedTokenName) ??
-        step2Catalog.entities.find((entity) =>
-          ENTITY_CATEGORY_TO_REF_CATEGORY[entity.category] === category && entity.raw.includes(token.token))
+          normalizeReferenceName(entity.name) === normalizedTokenName)
+        ?? step2Catalog.entities.find((entity) => entity.raw.includes(token.token))
+      : undefined;
+    const category: StoryboardReferenceItem["category"] =
+      fixedCategory
+      ?? item?.category
+      ?? (matchedEntityForGeneric ? (ENTITY_CATEGORY_TO_REF_CATEGORY[matchedEntityForGeneric.category] ?? "character") : "character");
+    if (resolvedEntityKeys.has(`${category}:${normalizedTokenName}`)) continue;
+    // 传统 @引用 没有素材记录时，仍可从 Step 2 声明解析实体身份，供界面行内解绑。
+    const declaredEntity = item === undefined
+      ? (matchedEntityForGeneric
+        ?? step2Catalog.entities.find((entity) =>
+            ENTITY_CATEGORY_TO_REF_CATEGORY[entity.category] === category &&
+            normalizeReferenceName(entity.name) === normalizedTokenName)
+        ?? step2Catalog.entities.find((entity) =>
+            ENTITY_CATEGORY_TO_REF_CATEGORY[entity.category] === category && entity.raw.includes(token.token)))
       : undefined;
     const ambiguous = matches.ambiguousTokens.has(token.token);
     const missingImage = item === undefined || !item.fileFound || item.absolutePath === undefined;
@@ -1018,11 +1069,18 @@ export async function readStoryboardReview(projectRoot: string, snapshot: Projec
         });
       }
       if (shots.length === 0) overallPending += 1;
+      const sharedPromptBefore = unwrapOptionalFence(group.sharedPromptBefore);
+      const sharedPromptAfter = unwrapOptionalFence(group.sharedPromptAfter);
+      const sharedNegatives = unwrapOptionalFence(group.sharedNegatives);
       groups.push({
         groupId: group.groupId,
         sceneId: scene.sceneId,
         name: groupName,
         overviewRelPath: group.overviewRelPath,
+        overviewSha256: groupOverviewSha256,
+        ...(sharedPromptBefore ? { sharedPromptBefore } : {}),
+        ...(sharedPromptAfter ? { sharedPromptAfter } : {}),
+        ...(sharedNegatives ? { sharedNegatives } : {}),
         shotCount: shots.length,
         pendingCount: shots.filter((shot) => shot.status === "pending").length + (shots.length === 0 ? 1 : 0),
         shots,

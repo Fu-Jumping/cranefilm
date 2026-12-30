@@ -5721,6 +5721,17 @@
     "{0} · Fotograma clave {1}"
   ],
   [
+    "^已选 (\\d+) 张图片$",
+    [
+      0
+    ],
+    "已選 {0} 張圖片",
+    "{0} image(s) selected",
+    "{0}枚の画像を選択済み",
+    "{0} image(s) sélectionnée(s)",
+    "{0} imagen(es) seleccionada(s)"
+  ],
+  [
     "^已选 (.+?) 个$",
     [
       0
@@ -5911,6 +5922,17 @@
     "· 欠陥 {0}",
     "· {0, plural, one {# défaut} other {# défauts}}",
     "· {0, plural, one {# defecto} other {# defectos}}"
+  ],
+  [
+    "^已导入 (\\d+) 个镜头$",
+    [
+      0
+    ],
+    "已匯入 {0} 個鏡頭",
+    "Imported {0} shot(s)",
+    "{0}ショットをインポートしました",
+    "{0} plan(s) importé(s)",
+    "{0} plano(s) importado(s)"
   ],
   [
     "^已导入 (.+)$",
@@ -7558,6 +7580,18 @@
     "対象モデルの生成尺（{0} 秒）が絵コンテパート数（{1} パート、各最低 1 秒）を下回っています。モデル尺を延ばすかパートを統合してください。",
     "La durée du modèle cible ({0} s) est inférieure au nombre de segments ({1}, minimum 1 s chacun). Augmentez la durée ou fusionnez des segments.",
     "La duración del modelo de destino ({0} s) es menor que el número de segmentos ({1}, mínimo 1 s cada uno). Aumenta la duración o combina segmentos."
+  ],
+  [
+    "^找不到镜头组 ([^/]+)/(.+?)。$",
+    [
+      0,
+      1
+    ],
+    "找不到鏡頭群組 {0} / {1}。",
+    "Shot group {0} / {1} not found.",
+    "ショットグループ {0}/{1}が見つかりません。",
+    "Groupe de plans {0} / {1} introuvable.",
+    "No se encontró el grupo de planos {0} / {1}."
   ],
   [
     "^找不到镜头 (.+)$",
@@ -10210,5 +10244,27 @@
     "{0}を採用しました",
     "{0} sélectionné",
     "{0} seleccionado"
+  ],
+  [
+    "^批量导入参数不合法：(.+)$",
+    [
+      0
+    ],
+    "批次匯入參數不合法：{0}",
+    "Invalid batch import parameters: {0}",
+    "一括インポートの引数が不正です：{0}",
+    "Paramètres d'import par lot invalides : {0}",
+    "Parámetros de importación por lotes no válidos: {0}"
+  ],
+  [
+    "^组公共设定参数不合法：(.+)$",
+    [
+      0
+    ],
+    "群組共用設定參數不合法：{0}",
+    "Invalid group shared settings parameters: {0}",
+    "グループ共通設定の引数が不正です：{0}",
+    "Paramètres partagés du groupe invalides : {0}",
+    "Parámetros de ajustes compartidos del grupo no válidos: {0}"
   ]
 ]

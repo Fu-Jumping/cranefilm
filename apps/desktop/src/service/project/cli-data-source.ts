@@ -132,6 +132,7 @@ export async function createCliProjectDataSource(projectPath: string): Promise<C
         libtv: snapshot.libtv,
         ...(snapshot.workflowProfile !== undefined ? { workflowProfile: snapshot.workflowProfile } : {}),
         ...(snapshot.keyframeMode !== undefined ? { keyframeMode: snapshot.keyframeMode } : {}),
+        ...(snapshot.step1Skipped !== undefined ? { step1Skipped: snapshot.step1Skipped } : {}),
         ...(snapshot.step4Skipped !== undefined ? { step4Skipped: snapshot.step4Skipped } : {}),
       };
     },

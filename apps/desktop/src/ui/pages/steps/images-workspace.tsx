@@ -2355,6 +2355,21 @@ export function ImagesWorkspace({
                 </div>
               </div>
 
+              {workspace.defaultImagePlatform === "none" && activeKf.candidates.some((c) => c.selected && c.humanState === "accepted") ? (
+                <div className="m4-notice-bar m4-notice-bar--accent" data-testid="step4-local-reuse-notice">
+                  <span>当前镜头已使用本地成品图，可直接前往第 5 步生成视频</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="step4-local-reuse-goto-video"
+                    onClick={() => navigate("videos", { shot: activeShot.shotId })}
+                  >
+                    <span>去第 5 步</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                  </Button>
+                </div>
+              ) : null}
+
               {confirmDeleteLastOpen ? (
                 <div className="m4-notice-bar m4-notice-bar--warn" role="alert" data-testid="step4-delete-last-confirm">
                   <span>仅移除关键帧任务，历史候选图保留在素材库</span>

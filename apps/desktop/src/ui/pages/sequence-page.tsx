@@ -2967,7 +2967,7 @@ export function SequencePage({
     }
   };
 
-  const edlCategories = ["all", "转场/叠化", "黑场/渐亮/切黑", "日期/字幕/片名", "片段拼贴复用", "后期包装"] as const;
+  const edlCategories = ["all", "转场/叠化", "黑场/渐亮/切黑", "日期/字幕/片名", "配乐/BGM", "片段拼贴复用", "后期包装"] as const;
   const filteredEdlItems = (edlChecklist?.items ?? []).filter(
     (item) => edlCategoryFilter === "all" || item.category === edlCategoryFilter,
   );
@@ -3683,7 +3683,10 @@ export function SequencePage({
                 ) : (
                   <ul className="step6-edl-list" data-testid="step6-edl-list">
                     {filteredEdlItems.map((item) => {
-                      const shotDisplay = item.shotId === "—" ? item.sceneId.replace(/^scene-/u, "场-") : item.shotId.replace(/^shot-/u, "镜头-");
+                      const shotDisplay =
+                        item.shotId === "—"
+                          ? (item.sceneId === "全局" ? "全局" : item.sceneId.replace(/^scene-/u, "场-"))
+                          : item.shotId.replace(/^shot-/u, "镜头-");
                       return (
                         <li key={item.id}>
                           <label

@@ -47,7 +47,21 @@ import {
   savePlanningDocument,
   togglePlanningResearch,
 } from "../project/planning-service.js";
-import { saveStoryboard, storyboardSaveInputSchema, storyboardSettingRefInputSchema, StoryboardEditError, resolveDanglingSettingRef, updateShotSettingRef } from "../project/storyboard-write.js";
+import {
+  BatchFromImagesError,
+  batchFromImagesInputSchema,
+  runBatchShotsFromImages,
+} from "../project/batch-from-images.js";
+import {
+  groupSharedSaveInputSchema,
+  saveGroupSharedBlocks,
+  saveStoryboard,
+  storyboardSaveInputSchema,
+  storyboardSettingRefInputSchema,
+  StoryboardEditError,
+  resolveDanglingSettingRef,
+  updateShotSettingRef,
+} from "../project/storyboard-write.js";
 import { readStoryboardReview } from "../project/storyboard-review.js";
 import { applySettingRename, previewSettingRename, scanStep2SettingsCatalog, SettingRenameError } from "../project/setting-rename.js";
 import { structureApplyInputSchema } from "../project/structure-editor.js";
@@ -1053,6 +1067,94 @@ export async function handleProjectRoutes(ctx: RouteContext): Promise<boolean> {
         ok: false,
         error: {
           code: error instanceof StoryboardEditError ? error.code : "setting-ref-failed",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+    return true;
+  }
+
+  if (pathname === "/api/project/storyboard/group-shared") {
+    const method = (req.method ?? ctx.method).toUpperCase();
+    if (method !== "POST") {
+      writeJson(res, 405, { ok: false, error: { code: "method-not-allowed", message: "仅支持 POST 方法。" } });
+      return true;
+    }
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    const activeTasks = session.tasks;
+    if (session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    const read = await readParsedJsonBody(req, res);
+    if (!read.ok) return true;
+    const parsed = groupSharedSaveInputSchema.safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, `组公共设定参数不合法：${parsed.error.issues.map((issue) => issue.message).join("；")}`);
+      return true;
+    }
+    try {
+      const result = await saveGroupSharedBlocks(source.snapshot.projectRoot, source.snapshot, parsed.data);
+      if (session.dataSource === source && session.tasks === activeTasks) {
+        await session.refreshProject();
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await activeTasks?.pauseStaleBatchTasks?.("镜头组公共设定已更新，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        }
+      }
+      writeJson(res, 200, { ok: true, data: result });
+    } catch (error: unknown) {
+      writeJson(res, 200, {
+        ok: false,
+        error: {
+          code: error instanceof StoryboardEditError ? error.code : "group-shared-failed",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+    return true;
+  }
+
+  if (pathname === "/api/project/storyboard/batch-from-images") {
+    const method = (req.method ?? ctx.method).toUpperCase();
+    if (method !== "POST") {
+      writeJson(res, 405, { ok: false, error: { code: "method-not-allowed", message: "仅支持 POST 方法。" } });
+      return true;
+    }
+    const source = session.dataSource;
+    if (source === null) {
+      writeJson(res, 200, notOpenError());
+      return true;
+    }
+    const activeTasks = session.tasks;
+    const read = await readParsedJsonBody(req, res);
+    if (!read.ok) return true;
+    const parsed = batchFromImagesInputSchema.safeParse(read.body);
+    if (!parsed.success) {
+      writeInvalidInput(res, `批量导入参数不合法：${parsed.error.issues.map((issue) => issue.message).join("；")}`);
+      return true;
+    }
+    if (parsed.data.dryRun !== true && session.writeMode === "readonly") {
+      writeReadonlyBlocked(res);
+      return true;
+    }
+    try {
+      const result = await runBatchShotsFromImages(source.snapshot.projectRoot, parsed.data);
+      if (parsed.data.dryRun !== true && session.dataSource === source && session.tasks === activeTasks) {
+        await session.refreshProject();
+        if (session.dataSource === source && session.tasks === activeTasks) {
+          await activeTasks?.pauseStaleBatchTasks?.("已批量导入图片建镜，待发单生成任务已暂停等待重新确认")?.catch(() => 0);
+        }
+      }
+      writeJson(res, 200, { ok: true, data: result });
+    } catch (error: unknown) {
+      writeJson(res, 200, {
+        ok: false,
+        error: {
+          code: error instanceof BatchFromImagesError ? error.code : "batch-images-failed",
           message: error instanceof Error ? error.message : String(error),
         },
       });

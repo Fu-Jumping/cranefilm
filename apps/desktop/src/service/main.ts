@@ -155,6 +155,8 @@ const API_METHOD_WHITELIST: ReadonlyMap<string, readonly string[]> = new Map([
   ["/api/project/storyboard/save", ["POST"]],
   ["/api/project/storyboard/resolve-dangling", ["POST"]],
   ["/api/project/storyboard/setting-ref", ["POST"]],
+  ["/api/project/storyboard/group-shared", ["POST"]],
+  ["/api/project/storyboard/batch-from-images", ["POST"]],
   ["/api/project/planning/save", ["POST"]],
   ["/api/project/planning/resolve-conflict", ["POST"]],
   ["/api/project/planning/create", ["POST"]],

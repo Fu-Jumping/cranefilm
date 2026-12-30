@@ -134,6 +134,15 @@ export function computeStepProgress(overview: ProjectOverview | null): Record<St
     }
   }
 
+  if (overview.step1Skipped === true) {
+    result.planning = {
+      route: "planning",
+      label: STEP_LABELS.planning,
+      state: "skipped",
+      tooltip: `${STEP_LABELS.planning}（已跳过）`,
+    };
+  }
+
   const kfTotal = overview.libtv && overview.libtv.available ? overview.libtv.keyframes.total : 0;
   if (overview.step4Skipped === true || (overview.keyframeMode === "skip" && kfTotal === 0)) {
     result.images = {

@@ -99,7 +99,7 @@ export interface EdlChecklistItem {
   watchOrder: number;
   shotId: string;
   sceneId: string;
-  category: "转场/叠化" | "黑场/渐亮/切黑" | "日期/字幕/片名" | "片段拼贴复用" | "后期包装";
+  category: "转场/叠化" | "黑场/渐亮/切黑" | "日期/字幕/片名" | "配乐/BGM" | "片段拼贴复用" | "后期包装";
   description: string;
   sourcePath: string;
   checked: boolean;

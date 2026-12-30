@@ -269,7 +269,7 @@ function switchLabel(name: string): string {
 }
 
 function tokenFrom(text: string): string | null {
-  const matched = text.match(/@[^\s，,；;）)]+(?:三视图|场景图)/u);
+  const matched = text.match(/@[^\s，,；;）)]+(?:三视图|场景图|道具图|风格图|背影图|比例尺图|设定图|参考图)/u);
   return matched?.[0] ?? null;
 }
 
@@ -392,7 +392,16 @@ function parseSettingDocument(doc: ProjectDocument, fallbackCategory?: Category)
           endLine: child.endLine,
           raw: child.raw,
         }));
-      const token = tokenFrom(fieldValue(fields, "三视图引用") || fieldValue(fields, "场景图引用"));
+      const token = tokenFrom(
+        fieldValue(fields, "三视图引用")
+        || fieldValue(fields, "场景图引用")
+        || fieldValue(fields, "道具图引用")
+        || fieldValue(fields, "风格图引用")
+        || fieldValue(fields, "参考图引用")
+        || fieldValue(fields, "背影图引用")
+        || fieldValue(fields, "比例尺图引用")
+        || fieldValue(fields, "设定图引用"),
+      );
       const overview = findPrimarySettingField(fields, OVERVIEW_FIELDS)?.value.trim() ?? "";
       const basePrompt = findPrimarySettingField(fields, PROMPT_FIELDS)?.value.trim() ?? "";
       const distinct = [overview, fieldValue(fields, "空间位置")].filter((value) => value.length > 0).slice(0, 2);

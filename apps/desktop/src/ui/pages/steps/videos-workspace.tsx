@@ -2285,6 +2285,19 @@ export function VideosWorkspace({
                     <span className="cc-sec__title">前段</span>
                   </button>
                   <div className="cc-sec__actions">
+                    {activeShot.groupSharedInherited ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid="step5-group-shared-indicator"
+                        title="前往第 3 步编辑组公共设定"
+                        onClick={() => navigate("storyboard", { shot: activeShot.shotId })}
+                      >
+                        <Layers size={13} aria-hidden />
+                        <span>已继承组公共设定</span>
+                      </Button>
+                    ) : null}
                     <button
                       type="button"
                       className="icon-btn icon-btn--sm"

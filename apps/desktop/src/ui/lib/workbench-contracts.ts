@@ -43,6 +43,7 @@ export type {
 export type { ShotContext } from "../../service/project/read-types.js";
 export type {
   StoryboardReviewView,
+  StoryboardGroupView,
   StoryboardShotView,
   StoryboardVideoStatusView,
   StoryboardSegmentView,

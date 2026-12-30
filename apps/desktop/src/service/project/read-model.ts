@@ -279,8 +279,30 @@ export interface ProjectSnapshot {
   pendingProposalSummaries: Array<{ id: string; status: string; summary: string }>;
   workflowProfile?: WorkflowProfile;
   keyframeMode?: KeyframeMode;
+  step1Skipped?: boolean;
   step4Skipped?: boolean;
   openedAt: string;
+}
+
+export function isUneditedStep1Template(kind: "script" | "kernel", content: string | null): boolean {
+  if (content === null) return false;
+  const trimmed = content.trim();
+  if (trimmed.length === 0) return true;
+  if (kind === "script") {
+    if (!/^#\s*剧本模板(?=$|\s)/mu.test(trimmed)) return false;
+    return /<这一场发生什么|##\s*第\s*1\s*场\s*<场名>/u.test(trimmed)
+      && !/^##\s*第\s*\d+\s*场\s+(?!<场名>)[^<\r\n]+$/mu.test(trimmed);
+  }
+  if (!/^#\s*故事内核模板(?=$|\s)/mu.test(trimmed)) return false;
+  const filledBullets = trimmed.split(/\r?\n/u).filter((line) => {
+    const match = line.match(/^\s*[-*]\s*[^：:\r\n]+[：:]\s*(.+)$/u);
+    if (!match) return false;
+    const val = match[1]!.trim();
+    return val.length > 0
+      && !/^如\s*`/u.test(val)
+      && !/^（.+）$/u.test(val);
+  });
+  return filledBullets.length === 0;
 }
 
 /* ------------------------------ 内部辅助 ------------------------------ */
@@ -593,6 +615,14 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
     && totalPlannedKeyframes === 0
     && (keyframeMode !== "all" || allShotsExplicitlySkipped);
 
+  const [scriptRaw, kernelRaw] = await Promise.all([
+    scriptEntry.exists ? readTextFileOrNull(path.join(projectRoot, scriptEntry.relPath)) : Promise.resolve(null),
+    kernelEntry.exists ? readTextFileOrNull(path.join(projectRoot, kernelEntry.relPath)) : Promise.resolve(null),
+  ]);
+  const hasRealScript = scriptEntry.exists && !isUneditedStep1Template("script", scriptRaw);
+  const hasRealKernel = kernelEntry.exists && !isUneditedStep1Template("kernel", kernelRaw);
+  const step1Skipped = shotMaterials.length > 0 && !hasRealScript && !hasRealKernel && logline.trim().length === 0;
+
   return {
     projectRoot,
     projectName: open.projectName,
@@ -630,6 +660,7 @@ export async function buildProjectSnapshot(open: OpenProjectResult): Promise<Pro
     pendingProposalSummaries: pendingScan.summaries,
     workflowProfile,
     keyframeMode,
+    step1Skipped,
     step4Skipped,
     openedAt: new Date().toISOString(),
   };

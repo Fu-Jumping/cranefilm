@@ -24,7 +24,7 @@ import { applyCascadeImpactUnlocked, findShotsReferencingEntity } from "./cascad
 import { sha256Of } from "./diff-engine.js";
 import { filterAssembledTouchedPaths } from "./keyframe-source-sync.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
-import { candidateSha256, mediaAssetViewOf, type ProjectSnapshot } from "./read-model.js";
+import { candidateFileInfo, candidateSha256, mediaAssetViewOf, type ProjectSnapshot } from "./read-model.js";
 import { readSettingMediaChain, type SettingMediaChainView, type SettingMediaKind, type SettingMediaSelection } from "./setting-media.js";
 import {
   SETTING_ENTITY_ID_PATTERN,
@@ -587,6 +587,26 @@ function humanShotLabel(shot: ProjectSnapshot["shots"][number], orderIndex: numb
   return shot.displayName ? `第 ${seqText} 镜 · ${shot.displayName}` : `第 ${seqText} 镜`;
 }
 
+const REF_TOKEN_SUFFIXES = ["三视图", "场景图", "道具图", "风格图", "背影图", "比例尺图", "设定图", "参考图"] as const;
+const REF_TOKEN_FIELD_LABELS = [
+  "三视图引用",
+  "场景图引用",
+  "道具图引用",
+  "风格图引用",
+  "参考图引用",
+  "背影图引用",
+  "比例尺图引用",
+  "设定图引用",
+] as const;
+
+function stripRefSuffix(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^@+/u, "")
+    .replace(/(?:\s*[·•\-—]\s*)?(?:三视图|场景图|道具图|风格图|背影图|比例尺图|设定图|参考图)$/u, "")
+    .trim();
+}
+
 function collectLinkedShotsForEntity(
   snapshot: ProjectSnapshot | null | undefined,
   entityId: string,
@@ -600,8 +620,11 @@ function collectLinkedShotsForEntity(
   const refMarker = `(ref:${entityId})`;
   const directTokens = new Set<string>();
   if (referenceToken.length > 0) directTokens.add(referenceToken);
-  if (category === "character") directTokens.add(`@${entityName}三视图`);
-  if (category === "scene") directTokens.add(`@${entityName}场景图`);
+  if (category !== "state" && category !== "angle") {
+    for (const suffix of REF_TOKEN_SUFFIXES) {
+      directTokens.add(`@${entityName}${suffix}`);
+    }
+  }
 
   snapshot.shots.forEach((shot, idx) => {
     const reasons: string[] = [];
@@ -621,10 +644,20 @@ function collectLinkedShotsForEntity(
       ? extractBoundReferenceAssets(summaryText, { step: 5, excludeSections: true })
       : [];
     const tokenHit = [...shot.referenceAssets, ...summaryAssets].some(
-      (asset) => directTokens.has(asset.token) || (category !== "state" && category !== "angle" && asset.name === entityName && asset.token === `@${entityName}`),
+      (asset) =>
+        directTokens.has(asset.token)
+        || (
+          category !== "state"
+          && category !== "angle"
+          && (
+            asset.name === entityName && asset.token === `@${entityName}`
+            || ((asset.kind === "reference-image" || asset.kind === "prop-image" || asset.kind === "style-image")
+              && stripRefSuffix(asset.name) === stripRefSuffix(entityName))
+          )
+        ),
     );
     if (tokenHit) {
-      reasons.push(category === "character" ? "镜头引用角色三视图" : category === "scene" ? "镜头引用场景图" : "镜头引用参考资产");
+      reasons.push(category === "character" ? "镜头引用角色参考图" : category === "scene" ? "镜头引用场景图" : "镜头引用参考资产");
     }
     if (reasons.length > 0) {
       linked.push({
@@ -647,6 +680,7 @@ async function buildMediaSummary(
   baseStableId: string | undefined,
   materialIndex: MaterialIndex,
   mediaReview: MediaReviewRead,
+  fallbackMeta?: { entityName?: string; referenceToken?: string },
 ): Promise<Step2EntityMediaSummary> {
   const chainRes = await readSettingMediaChain(projectRoot, {
     kind,
@@ -668,15 +702,103 @@ async function buildMediaSummary(
       history: [],
     };
   }
+  const topCategory = kind === "scene-foundation" || kind === "angle"
+    ? "scene"
+    : kind === "prop"
+      ? "prop"
+      : kind === "style"
+        ? "style"
+        : "character";
   const canonicalKey = mediaIdentityCanonicalKey(
     materialIndex.canonicalRecords.get(chainRes.identityKey)?.identity ??
       materialIndex.records.get(chainRes.identityKey)?.identity ?? {
-        category: kind === "scene-foundation" || kind === "angle" ? "scene" : kind === "prop" ? "prop" : kind === "style" ? "style" : "character",
+        category: topCategory,
         objectId: stableId,
         purpose: kind,
       },
   );
-  const record = materialIndex.canonicalRecords.get(canonicalKey) ?? materialIndex.records.get(chainRes.identityKey);
+  const stableRecord = materialIndex.canonicalRecords.get(canonicalKey) ?? materialIndex.records.get(chainRes.identityKey);
+  const rawSelected = chainRes.own?.selected ?? null;
+
+  // 若尚无稳定 ID 记录，尝试按实体名或参考图引用名回查 CLI 收编的参考素材（如背影图、比例尺图、道具图、风格图）。
+  if (rawSelected === null && (stableRecord === undefined || (chainRes.own?.candidates ?? []).length === 0) && fallbackMeta && (fallbackMeta.entityName || fallbackMeta.referenceToken)) {
+    const normalizedName = fallbackMeta.entityName ? stripRefSuffix(fallbackMeta.entityName) : "";
+    const normalizedTokenName = fallbackMeta.referenceToken ? stripRefSuffix(fallbackMeta.referenceToken) : "";
+    const targetNames = new Set([normalizedName, normalizedTokenName].filter((n) => n.length > 0));
+    const matchedRecord = [...materialIndex.canonicalRecords.values()].find((rec) => {
+      if (rec.identity.category !== topCategory) return false;
+      const objNorm = stripRefSuffix(rec.identity.objectId);
+      const dispNorm = stripRefSuffix(rec.displayName);
+      return (objNorm.length > 0 && targetNames.has(objNorm)) || (dispNorm.length > 0 && targetNames.has(dispNorm));
+    });
+    if (matchedRecord && matchedRecord.candidates.length > 0) {
+      const cliCandidates: Step2EntityMediaCandidate[] = [];
+      let cliAccepted = 0;
+      let cliRecheck = 0;
+      let cliUnreviewed = 0;
+      let cliSelected: Step2EntityMediaSummary["selected"] = null;
+      const realRoot = await realpath(projectRoot).catch(() => path.resolve(projectRoot));
+      for (const recCand of matchedRecord.candidates) {
+        const info = await candidateFileInfo(projectRoot, matchedRecord, recCand);
+        const fileFound = info.sha256 !== undefined;
+        const view = mediaAssetViewOf(matchedRecord, recCand, info.sha256, mediaReview, false);
+        const humanState: HumanReviewState = view.humanState;
+        if (humanState === "accepted") cliAccepted += 1;
+        else if (humanState === "needs-recheck") cliRecheck += 1;
+        else if (humanState === "waiting") cliUnreviewed += 1;
+        const relPath = info.absolutePath
+          ? path.relative(realRoot, info.absolutePath).replaceAll("\\", "/")
+          : (recCand.relativePath ?? `${mediaOutputDirectory(matchedRecord.identity)}/${recCand.fileName}`).replaceAll("\\", "/");
+        cliCandidates.push({
+          version: recCand.version,
+          candidate: recCand.candidate,
+          fileName: recCand.fileName,
+          relativePath: relPath,
+          ...(info.sha256 ? { sha256: info.sha256 } : {}),
+          fileFound,
+          selected: recCand.selected,
+          reviewStatus: recCand.reviewStatus,
+          humanState,
+        });
+        if (cliSelected === null && (recCand.selected || matchedRecord.currentSelection === recCand.fileName)) {
+          cliSelected = {
+            version: recCand.version,
+            candidate: recCand.candidate,
+            fileName: recCand.fileName,
+            relativePath: relPath,
+            ...(info.sha256 ? { sha256: info.sha256 } : {}),
+            readable: fileFound,
+          };
+        }
+      }
+      if (cliSelected === null && cliCandidates.some((c) => c.fileFound)) {
+        const firstReadable = cliCandidates.find((c) => c.fileFound)!;
+        cliSelected = {
+          version: firstReadable.version,
+          candidate: firstReadable.candidate,
+          fileName: firstReadable.fileName,
+          relativePath: firstReadable.relativePath,
+          ...(firstReadable.sha256 ? { sha256: firstReadable.sha256 } : {}),
+          readable: true,
+        };
+      }
+      return {
+        identityKey: mediaIdentityCanonicalKey(matchedRecord.identity),
+        kind,
+        selected: cliSelected,
+        candidateCount: cliCandidates.length,
+        acceptedCount: cliAccepted,
+        recheckCount: cliRecheck,
+        unreviewedCount: cliUnreviewed,
+        candidates: cliCandidates,
+        base: chainRes.base,
+        blocker: chainRes.blocker,
+        history: chainRes.history,
+      };
+    }
+  }
+
+  const record = stableRecord;
   const ownCandidates = chainRes.own?.candidates ?? [];
   const enrichedCandidates: Step2EntityMediaCandidate[] = [];
   let acceptedCount = 0;
@@ -723,7 +845,6 @@ async function buildMediaSummary(
     });
   }
 
-  const rawSelected = chainRes.own?.selected ?? null;
   return {
     identityKey: chainRes.identityKey,
     kind,
@@ -849,14 +970,12 @@ export async function readStep2SettingsWorkspace(
       const needsImageField = parentSpan.fields.find((item) => item.label === "需要场景图")?.value.trim();
       const isMain = cat === "character" ? mainField !== "否" : undefined;
       const needsImage = cat === "scene" ? needsImageField !== "否" : undefined;
-      const explicitRef =
-        cat === "character"
-          ? parentSpan.fields.find((item) => item.label === "三视图引用")?.value.trim()
-          : cat === "scene"
-            ? parentSpan.fields.find((item) => item.label === "场景图引用")?.value.trim()
-            : "";
+      const explicitRef = parentSpan.fields
+        .filter((item) => (REF_TOKEN_FIELD_LABELS as readonly string[]).includes(item.label))
+        .map((item) => item.value.trim())
+        .find((val) => val.startsWith("@")) ?? "";
       const referenceToken =
-        explicitRef && explicitRef.startsWith("@")
+        explicitRef.length > 0
           ? explicitRef
           : cat === "character" && isMain
             ? `@${parentSpan.name}三视图`
@@ -871,6 +990,7 @@ export async function readStep2SettingsWorkspace(
         undefined,
         materialIndex,
         mediaReview,
+        { entityName: parentSpan.name, referenceToken },
       );
 
       groupsMap[cat].push({

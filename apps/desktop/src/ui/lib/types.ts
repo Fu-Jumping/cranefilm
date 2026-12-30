@@ -68,6 +68,7 @@ export interface ProjectOverview {
   libtv?: LibTvState;
   workflowProfile?: WorkflowProfile;
   keyframeMode?: KeyframeMode;
+  step1Skipped?: boolean;
   step4Skipped?: boolean;
 }
 

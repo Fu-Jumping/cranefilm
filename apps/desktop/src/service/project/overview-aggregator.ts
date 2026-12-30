@@ -25,7 +25,7 @@ import type { KeyframeMode, VerificationIssue, WorkflowProfile } from "cranefilm
 import { readPublishWorkspace } from "../publish/store.js";
 import { listExternalReviewQueue, syncBaselineAfterDesktopWrite, UNPUSHED_BATCH_ID } from "./external-review-service.js";
 import { DEFAULT_VIDEO_MODEL, videoDurationCapability } from "./model-duration.js";
-import type { MediaAssetView, ProjectSnapshot } from "./read-model.js";
+import { isUneditedStep1Template, type MediaAssetView, type ProjectSnapshot } from "./read-model.js";
 import { readStep4Workspace, readStep5Workspace } from "./prompt-workspace.js";
 import { withProjectWriteLock } from "./project-write-lock.js";
 import { buildSequenceTableView } from "./sequence-store.js";
@@ -474,28 +474,11 @@ async function hasStep6ExportArtifacts(projectRoot: string): Promise<boolean> {
 }
 
 function isUneditedScriptTemplate(content: string | null): boolean {
-  if (content === null) return false;
-  const trimmed = content.trim();
-  if (trimmed.length === 0) return true;
-  if (!/^#\s*剧本模板(?=$|\s)/mu.test(trimmed)) return false;
-  return /<这一场发生什么|##\s*第\s*1\s*场\s*<场名>/u.test(trimmed)
-    && !/^##\s*第\s*\d+\s*场\s+(?!<场名>)[^<\r\n]+$/mu.test(trimmed);
+  return isUneditedStep1Template("script", content);
 }
 
 function isUneditedKernelTemplate(content: string | null): boolean {
-  if (content === null) return false;
-  const trimmed = content.trim();
-  if (trimmed.length === 0) return true;
-  if (!/^#\s*故事内核模板(?=$|\s)/mu.test(trimmed)) return false;
-  const filledBullets = trimmed.split(/\r?\n/u).filter((line) => {
-    const match = line.match(/^\s*[-*]\s*[^：:\r\n]+[：:]\s*(.+)$/u);
-    if (!match) return false;
-    const val = match[1]!.trim();
-    return val.length > 0
-      && !/^如\s*`/u.test(val)
-      && !/^（.+）$/u.test(val);
-  });
-  return filledBullets.length === 0;
+  return isUneditedStep1Template("kernel", content);
 }
 
 export async function buildOverviewDashboard(session: ProjectSession): Promise<StructuredToolResult<OverviewDashboardData>> {
@@ -970,15 +953,24 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
   }
 
   // Strict 7-step progress chain (NO step 8!)
-  const hasScript = snapshot.concept.script.exists && !isUneditedScriptTemplate(scriptContent);
-  const hasKernel = snapshot.concept.kernel.exists && !isUneditedKernelTemplate(kernelContent);
+  const hasScript = snapshot.concept.script.exists && !isUneditedStep1Template("script", scriptContent);
+  const hasKernel = snapshot.concept.kernel.exists && !isUneditedStep1Template("kernel", kernelContent);
   const hasLogline = snapshot.logline.trim().length > 0;
+  const step1Skipped = snapshot.shots.length > 0 && !hasScript && !hasKernel && !hasLogline;
   const step1Status: OverviewStepStatus = hasScript && hasLogline
     ? "done"
-    : hasKernel || hasScript || hasLogline || snapshot.shots.length > 0
-      ? "active"
-      : "idle";
-  const step1Text = step1Status === "done" ? "已完成" : step1Status === "active" ? "待完善" : "未开始";
+    : step1Skipped
+      ? "skipped"
+      : hasKernel || hasScript || hasLogline
+        ? "active"
+        : "idle";
+  const step1Text = step1Status === "done"
+    ? "已完成"
+    : step1Status === "skipped"
+      ? "已跳过"
+      : step1Status === "active"
+        ? "待完善"
+        : "未开始";
 
   const settingEntities = settingsCatalog.entities.filter(
     (entity) => entity.category === "character" || entity.category === "scene" || entity.category === "prop" || entity.category === "style",
@@ -1098,7 +1090,7 @@ export async function buildOverviewDashboard(session: ProjectSession): Promise<S
   let nextAction: OverviewDashboardData["nextAction"];
   if (hasExternalReviews) {
     nextAction = { route: "review", label: "审核外部改稿" };
-  } else if (step1Status !== "done") {
+  } else if (step1Status !== "done" && step1Status !== "skipped") {
     nextAction = { route: "planning", label: "完善策划与剧本" };
   } else if (snapshot.shots.length === 0) {
     nextAction = { route: "storyboard", label: "创建分镜脚本" };

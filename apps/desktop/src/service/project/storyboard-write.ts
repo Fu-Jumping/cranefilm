@@ -17,7 +17,7 @@ import {
   type StoryboardDocument,
 } from "cranefilm/lib/content-tree";
 import { assembleContentTree, readGeneratedFileHash } from "cranefilm/lib/content-assemble";
-import { SCENE_OVERVIEW_FILE, SHOT_GROUP_OVERVIEW_FILE } from "cranefilm/lib/constants";
+import { CONTENT_BLOCK_NAMES, SCENE_OVERVIEW_FILE, SHOT_GROUP_OVERVIEW_FILE } from "cranefilm/lib/constants";
 import { AVW_STRUCTURE_EDITS_BACKUPS_REL_DIR, resolveAvwSafePath, SNAPSHOTS_DIR_NAME } from "../persist/avw-paths.js";
 import { saveStoryboardReceipt, type StoryboardReceipt } from "../persist/storyboard-edit-store.js";
 import { structureStorePath } from "../persist/structure-edit-store.js";
@@ -1184,16 +1184,16 @@ function inferTopLevelCategoryFromDangling(ref: string): TopLevelSettingCategory
 
 function stripLegacyOrDisplayName(danglingRef: string, explicitName?: string): string {
   if (explicitName && explicitName.trim().length > 0) {
-    return explicitName.trim().replace(/^@/u, "").replace(/(?:三视图|场景图|道具图|风格图|参考图)$/u, "").trim() || explicitName.trim();
+    return explicitName.trim().replace(/^@/u, "").replace(/(?:三视图|场景图|道具图|风格图|背影图|比例尺图|设定图|参考图)$/u, "").trim() || explicitName.trim();
   }
-  return danglingRef.replace(/^@/u, "").replace(/(?:三视图|场景图|道具图|风格图|参考图)$/u, "").trim() || danglingRef;
+  return danglingRef.replace(/^@/u, "").replace(/(?:三视图|场景图|道具图|风格图|背影图|比例尺图|设定图|参考图)$/u, "").trim() || danglingRef;
 }
 
 function allowedLegacySuffixesForRef(danglingRef: string): readonly string[] | undefined {
-  if (danglingRef.startsWith("chr-") || danglingRef.startsWith("sta-")) return ["三视图", "参考图"];
-  if (danglingRef.startsWith("scn-") || danglingRef.startsWith("ang-")) return ["场景图", "参考图"];
-  if (danglingRef.startsWith("prop-")) return ["道具图", "参考图"];
-  if (danglingRef.startsWith("sty-")) return ["风格图", "参考图"];
+  if (danglingRef.startsWith("chr-") || danglingRef.startsWith("sta-")) return ["三视图", "背影图", "比例尺图", "设定图", "参考图"];
+  if (danglingRef.startsWith("scn-") || danglingRef.startsWith("ang-")) return ["场景图", "比例尺图", "设定图", "参考图"];
+  if (danglingRef.startsWith("prop-")) return ["道具图", "设定图", "参考图"];
+  if (danglingRef.startsWith("sty-")) return ["风格图", "设定图", "参考图"];
   return undefined;
 }
 
@@ -1239,7 +1239,7 @@ export function patchDanglingOccurrencesOutsideAuto(
   const shouldMatchLegacyByFallbackName = normalizedFallbackNames.size > 0;
 
   if (shouldMatchLegacyByToken || shouldMatchLegacyByFallbackName) {
-    const tokenPattern = /(?<!\[)@([^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?)(三视图|场景图|道具图|风格图|参考图)/gu;
+    const tokenPattern = /(?<!\[)@([^@\s，。、；;：:（）()【】\[\]<>《》"'`]+?)(三视图|场景图|道具图|风格图|背影图|比例尺图|设定图|参考图)/gu;
     for (const match of content.matchAll(tokenPattern)) {
       const idx = match.index;
       if (idx === undefined) continue;
@@ -1500,7 +1500,7 @@ function stripSettingRefOutsideAuto(
 
   if (entityName !== null && entityName.trim().length > 0) {
     const legacyPattern = new RegExp(
-      `(?<!\\[)@${escapeRegExpForRef(entityName.trim())}(?:三视图|场景图|道具图|风格图|参考图)`,
+      `(?<!\\[)@${escapeRegExpForRef(entityName.trim())}(?:三视图|场景图|道具图|风格图|背影图|比例尺图|设定图|参考图)`,
       "gu",
     );
     for (const match of content.matchAll(legacyPattern)) {
@@ -1555,7 +1555,7 @@ function hasSettingRefInContent(
   }
   if (entityName !== null && entityName.trim().length > 0) {
     const legacyPattern = new RegExp(
-      `(?<!\\[)@${escapeRegExpForRef(entityName.trim())}(?:三视图|场景图|道具图|风格图|参考图)`,
+      `(?<!\\[)@${escapeRegExpForRef(entityName.trim())}(?:三视图|场景图|道具图|风格图|背影图|比例尺图|设定图|参考图)`,
       "gu",
     );
     for (const match of content.matchAll(legacyPattern)) {
@@ -1769,6 +1769,111 @@ export async function updateShotSettingRef(
       updatedFiles: pendingWrites.map((item) => ({ relPath: item.relPath, changeCount: item.changeCount })),
       view,
       shot: findShotView(view, input.shotId),
+    };
+  });
+}
+
+export const groupSharedSaveInputSchema = z.object({
+  sceneId: z.string().min(1).max(120),
+  groupId: z.string().min(1).max(120),
+  expectedOverviewSha256: digest.optional(),
+  sharedPromptBefore: z.string().max(4_000).default(""),
+  sharedPromptAfter: z.string().max(4_000).default(""),
+  sharedNegatives: z.string().max(4_000).default(""),
+}).strict();
+
+export type GroupSharedSaveInput = z.input<typeof groupSharedSaveInputSchema>;
+
+export interface GroupSharedSaveResult {
+  overviewRelPath: string;
+  overviewSha256: string;
+  sharedPromptBefore: string;
+  sharedPromptAfter: string;
+  sharedNegatives: string;
+  affectedShotIds: string[];
+  view: StoryboardReviewView;
+}
+
+function upsertOptionalGroupManualBlock(raw: string, heading: string, blockName: string, body: string): string {
+  const existing = findContentBlock(raw, blockName, "manual");
+  if (existing !== null) {
+    return replaceContentBlockBody(raw, blockName, body, "manual") ?? raw;
+  }
+  if (body.length === 0) return raw;
+  return `${raw.replace(/\s*$/u, "")}\n\n## ${heading}\n\n${renderManualBlock(blockName, body)}\n`;
+}
+
+export async function saveGroupSharedBlocks(
+  projectRoot: string,
+  snapshot: ProjectSnapshot,
+  rawInput: unknown,
+): Promise<GroupSharedSaveResult> {
+  const parsed = groupSharedSaveInputSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new StoryboardEditError("storyboard-format", `组公共设定参数不合法：${parsed.error.issues.map((issue) => issue.message).join("；")}`);
+  }
+  const input = parsed.data;
+  const sharedPromptBefore = plainText(input.sharedPromptBefore, "组公共前段");
+  const sharedPromptAfter = plainText(input.sharedPromptAfter, "组公共后段");
+  const sharedNegatives = plainText(input.sharedNegatives, "组公共负面约束");
+  const root = path.resolve(projectRoot);
+
+  return withProjectWriteLock(root, async () => {
+    const tree = await buildContentTree(root);
+    const scene = tree.scenes.find((entry) => entry.sceneId === input.sceneId);
+    const group = scene?.groups.find((entry) => entry.groupId === input.groupId);
+    if (!scene || !group) {
+      throw new StoryboardEditError("storyboard-group-missing", `找不到镜头组 ${input.sceneId}/${input.groupId}。`);
+    }
+    const before = await readOptional(root, group.overviewRelPath);
+    if (before === null) {
+      throw new StoryboardEditError("storyboard-stale", `${group.overviewRelPath} 当前读不到，未写入。`);
+    }
+    if (input.expectedOverviewSha256 !== undefined && structureHash(before) !== input.expectedOverviewSha256) {
+      throw new StoryboardEditError("storyboard-stale", `${group.overviewRelPath} 已被外部修改，请重新读取后再保存；当前草稿未写入。`);
+    }
+
+    let after = before;
+    after = upsertOptionalGroupManualBlock(after, "组公共前段", CONTENT_BLOCK_NAMES.groupPromptBefore, sharedPromptBefore);
+    after = upsertOptionalGroupManualBlock(after, "组公共后段", CONTENT_BLOCK_NAMES.groupPromptAfter, sharedPromptAfter);
+    after = upsertOptionalGroupManualBlock(after, "组公共负面约束", CONTENT_BLOCK_NAMES.groupNegatives, sharedNegatives);
+
+    const affectedShotIds = group.shots.map((shot) => shot.shotId);
+    if (after !== before) {
+      const realRoot = await realpath(root);
+      const dest = await structureStorePath(root, group.overviewRelPath);
+      await atomicWriteFile(dest, after, { allowedRoot: realRoot });
+      const assembled = await assembleContentTree(root, { force: false, skipBackup: true });
+      const filtered = filterAssembledTouchedPaths({
+        modifiedSourceRelPaths: [group.overviewRelPath],
+        deletedDerivedRelPaths: [],
+        assembleResult: assembled,
+      });
+      for (const failure of filtered.writeFailures) {
+        console.warn(`[storyboard-write] group-shared summary write failure (${failure.relPath}): ${failure.message}`);
+      }
+      if (filtered.touchedRelPaths.length > 0) {
+        await syncBaselineAfterDesktopWrite(root, filtered.touchedRelPaths);
+      }
+      if (affectedShotIds.length > 0) {
+        await applyCascadeImpactUnlocked(root, {
+          changeKind: "shot-detail",
+          targetShotIds: affectedShotIds,
+          scope: "step5",
+          reason: "镜头组公共设定已更新",
+        });
+      }
+    }
+
+    const view = await readStoryboardReview(root, snapshot);
+    return {
+      overviewRelPath: group.overviewRelPath,
+      overviewSha256: structureHash(after),
+      sharedPromptBefore,
+      sharedPromptAfter,
+      sharedNegatives,
+      affectedShotIds,
+      view,
     };
   });
 }

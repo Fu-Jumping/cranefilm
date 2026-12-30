@@ -166,7 +166,10 @@ function parseEdlMarkdownFallback(markdown: string, relPath: string): ParsedEdlE
         const catCell = cells[3] ?? "";
         const descCell = cells[4] ?? "";
         const srcCell = cells[5] ?? "";
-        const sceneId = sceneIdFromDirectory(sceneCell) ?? (/^scene-/iu.test(sceneCell) ? sceneCell.toLowerCase() : "scene-001");
+        const sceneId =
+          sceneCell === "全局"
+            ? "全局"
+            : (sceneIdFromDirectory(sceneCell) ?? (/^scene-/iu.test(sceneCell) ? sceneCell.toLowerCase() : "scene-001"));
         const shotId =
           shotCell === "—" || shotCell === "-" || shotCell === ""
             ? "—"
@@ -208,6 +211,7 @@ function parseEdlMarkdownFallback(markdown: string, relPath: string): ParsedEdlE
       "转场/叠化",
       "黑场/渐亮/切黑",
       "日期/字幕/片名",
+      "配乐/BGM",
       "片段拼贴复用",
       "后期包装",
     ];
@@ -217,7 +221,10 @@ function parseEdlMarkdownFallback(markdown: string, relPath: string): ParsedEdlE
 
     let shotId = "—";
     let sceneId = "scene-001";
-    if (target.startsWith("场-") || /^scene-/iu.test(target)) {
+    if (target === "全局") {
+      shotId = "—";
+      sceneId = "全局";
+    } else if (target.startsWith("场-") || /^scene-/iu.test(target)) {
       shotId = "—";
       sceneId = sceneIdFromDirectory(target) ?? (/^scene-/iu.test(target) ? target.toLowerCase() : "scene-001");
     } else if (target.startsWith("镜头-") || /^shot-/iu.test(target)) {

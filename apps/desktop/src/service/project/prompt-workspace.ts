@@ -269,6 +269,12 @@ export interface Step5TransitionFrameView {
   boundToCurrentShot?: boolean;
 }
 
+export interface Step5GroupSharedInherited {
+  before?: string;
+  after?: string;
+  negatives?: string;
+}
+
 export interface Step5ShotWorkspaceView {
   shotId: string;
   shotNumberLabel?: string;
@@ -325,6 +331,7 @@ export interface Step5ShotWorkspaceView {
   negativeConstraints?: string[];
   negativeConstraintsText?: string;
   copyablePromptSection?: string;
+  groupSharedInherited?: Step5GroupSharedInherited;
   transitionFrames?: Step5TransitionFrameView[];
   candidates: PromptCandidateAssetView[];
 }
@@ -828,7 +835,7 @@ function sanitizeEnglishTerms(terms: readonly string[]): { clean: string[]; reje
   return { clean, rejectedChinese };
 }
 
-const SETTING_REF_SUFFIX_RE = /(?:三视图|场景图|道具图|风格图|参考图|定妆图|角色图)$/u;
+const SETTING_REF_SUFFIX_RE = /(?:三视图|场景图|道具图|风格图|参考图|背影图|比例尺图|设定图|定妆图|角色图)$/u;
 const NON_SETTING_ENTITY_CATEGORIES = new Set(["shot", "scene-unit", "group", "segment"]);
 
 function compactSettingKey(raw: string): string {
@@ -1517,9 +1524,43 @@ function buildStep4CardAndNegatives(input: {
   };
 }
 
+function unwrapOptionalFence(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:text|markdown|md)?\r?\n([\s\S]*?)\r?\n```$/u);
+  return (match ? match[1]! : trimmed).trim();
+}
+
+function composeShotUpstreamBefore(shot: ContentTreeShot): string {
+  const groupBefore = stripEntityRefSyntax(unwrapOptionalFence(shot.groupSharedPromptBefore)).trim();
+  const shotBefore = stripEntityRefSyntax(unwrapOptionalFence(shot.document.promptBefore)).trim();
+  if (groupBefore && shotBefore) {
+    return groupBefore === shotBefore ? shotBefore : `${groupBefore}\n\n${shotBefore}`;
+  }
+  return groupBefore || shotBefore;
+}
+
+function composeShotGroupAfter(shot: ContentTreeShot): string {
+  return stripEntityRefSyntax(unwrapOptionalFence(shot.groupSharedPromptAfter)).trim();
+}
+
+function composeShotGroupNegatives(shot: ContentTreeShot): string {
+  return unwrapOptionalFence(shot.groupSharedNegatives).trim();
+}
+
+function composeEffectiveDefaultStyleLimit(projectDefaultStyleLimit: string, groupAfter: string): string {
+  const base = projectDefaultStyleLimit.trim();
+  if (!groupAfter) return base;
+  if (!base) return groupAfter;
+  if (base.includes(groupAfter)) return base;
+  if (groupAfter.includes(base)) return groupAfter;
+  return `${groupAfter} ${base}`;
+}
+
 function buildStep5CardAndNegatives(input: {
   shot: ContentTreeShot;
   index: MaterialIndex;
+  styleMode: ProjectStyleMode;
   modelDisplay: string;
   targetDurationSeconds: number | null;
   aspectRatio: string;
@@ -1554,7 +1595,7 @@ function buildStep5CardAndNegatives(input: {
 
   const negativeConstraintsText = negativeConstraints.map((item) => `- ${item}`).join("\n");
 
-  const card = buildCanvasExecutionCard(input.shot, input.index);
+  const card = buildCanvasExecutionCard(input.shot, input.index, undefined, input.styleMode);
   const slotLines =
     card.uploadSlots.length > 0
       ? card.uploadSlots.map(
@@ -2872,7 +2913,9 @@ function buildStep5ShotViewSync(input: {
 }): Step5ShotWorkspaceView {
   const cfg = readExtendedConfigDefaults(input.config);
   const aspectRatio = cfg.aspectRatio;
-  const projectDefaultStyleLimit = cfg.videoStyleLimit;
+  const groupAfter = composeShotGroupAfter(input.shot);
+  const groupNegatives = composeShotGroupNegatives(input.shot);
+  const projectDefaultStyleLimit = composeEffectiveDefaultStyleLimit(cfg.videoStyleLimit, groupAfter);
   const defaultModelKey = cfg.defaultVideoModelKey;
 
   if (input.overrideDraft?.modelKey) {
@@ -2933,7 +2976,16 @@ function buildStep5ShotViewSync(input: {
   const overrideSlots = filterVerifiedSlotsSync(input.shotOverride?.video?.referenceOrder, input.verifiedFileHashes);
   const refs = draftSlots ?? overrideSlots ?? seeded.slots;
 
-  const upstreamBefore = stripEntityRefSyntax(input.shot.document.promptBefore ?? "");
+  const upstreamBefore = composeShotUpstreamBefore(input.shot);
+  const groupBeforeText = stripEntityRefSyntax(unwrapOptionalFence(input.shot.groupSharedPromptBefore)).trim();
+  const groupSharedInherited: Step5GroupSharedInherited | undefined =
+    groupBeforeText || groupAfter || groupNegatives
+      ? {
+          ...(groupBeforeText ? { before: groupBeforeText } : {}),
+          ...(groupAfter ? { after: groupAfter } : {}),
+          ...(groupNegatives ? { negatives: groupNegatives } : {}),
+        }
+      : undefined;
   const upstreamOverview = stripEntityRefSyntax(input.shot.document.introduction ?? "");
   const orderedStoryboards = [...input.shot.storyboards].sort((a, b) => a.document.storyboardNumber - b.document.storyboardNumber);
   const persistedVideoOverride = input.shotOverride?.video;
@@ -3147,6 +3199,7 @@ function buildStep5ShotViewSync(input: {
   const step5CardAndNeg = buildStep5CardAndNegatives({
     shot: input.shot,
     index: input.index,
+    styleMode: cfg.styleMode,
     modelDisplay,
     targetDurationSeconds,
     aspectRatio,
@@ -3208,6 +3261,7 @@ function buildStep5ShotViewSync(input: {
     negativeConstraints: step5CardAndNeg.negativeConstraints,
     negativeConstraintsText: step5CardAndNeg.negativeConstraintsText,
     copyablePromptSection: step5CardAndNeg.copyablePromptSection,
+    ...(groupSharedInherited ? { groupSharedInherited } : {}),
     candidates,
   };
 }
@@ -3357,7 +3411,7 @@ export async function saveStep5Prompt(
     const structuredAutoStep5 = assembleStep5PromptParts({
       modeType: previewed.modeType,
       refs: previewed.referenceOrder,
-      upstreamBefore: stripEntityRefSyntax(shot.document.promptBefore ?? ""),
+      upstreamBefore: composeShotUpstreamBefore(shot),
       overviewTask: stripEntityRefSyntax(shot.document.introduction ?? ""),
       segmentLines: shot.assembly.segments.map((seg) => {
         const sb = orderedStoryboardsForAuto.find((s) => s.document.storyboardId === seg.storyboardId);
@@ -3403,7 +3457,7 @@ export async function saveStep5Prompt(
       buildStep5Lead({
         modeType: previewed.modeType,
         refs: previewed.referenceOrder,
-        upstreamBefore: stripEntityRefSyntax(shot.document.promptBefore ?? ""),
+        upstreamBefore: composeShotUpstreamBefore(shot),
       }).leadBinding,
     ).cleaned;
     const defaultOverviewTask = stripAccidentalImageFlags(

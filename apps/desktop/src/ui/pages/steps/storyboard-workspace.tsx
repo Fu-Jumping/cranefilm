@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import {
   ArrowRight, BookOpen, Camera, Check, ChevronDown, ChevronRight, Clapperboard, Copy, Eye, EyeOff, Film,
-  Image as ImageIcon, Link2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, Paperclip, Plus, Rows3, Save, Scan, ShieldAlert, SkipForward, SlidersHorizontal, Trash2, X, ZoomIn,
+  FolderOpen, Image as ImageIcon, ImagePlus, Layers, Link2, MoreHorizontal, PanelLeftClose, PanelLeftOpen, PanelRight, PanelRightClose, PanelRightOpen, Paperclip, Plus, Rows3, Save, Scan, ShieldAlert, SkipForward, SlidersHorizontal, Trash2, X, ZoomIn,
 } from "lucide-react";
 
 import allReferencesFan from "../../assets/all-references-fan.png";
@@ -42,6 +42,7 @@ import type {
   PreparedStructurePreview,
   StoryboardBaseline,
   StoryboardCandidateView,
+  StoryboardGroupView,
   StoryboardReferenceCategory,
   StoryboardReferenceItem,
   StoryboardSettingReference,
@@ -434,6 +435,31 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   const [referenceDialog, setReferenceDialog] = useState<{ category: StoryboardReferenceCategory["category"] | "all"; item: StoryboardReferenceItem | null } | null>(null);
   const [materialDialog, setMaterialDialog] = useState<"script" | "raw" | "image" | null>(null);
   const [addState, setAddState] = useState<{ kind: "scene" | "group" | "shot" | "storyboard"; parentId: string; parentLabel: string; name: string } | null>(null);
+  const [groupSharedDialog, setGroupSharedDialog] = useState<{
+    sceneId: string;
+    groupId: string;
+    groupName: string;
+    expectedOverviewSha256?: string;
+    sharedPromptBefore: string;
+    sharedPromptAfter: string;
+    sharedNegatives: string;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
+  const [batchImagesDialog, setBatchImagesDialog] = useState<{
+    sceneId?: string;
+    groupId?: string;
+    groupLabel?: string;
+    sourceDir: string;
+    files: string[];
+    durationSeconds: number;
+    motionText: string;
+    groupPrefix: string;
+    groupSuffix: string;
+    approve: boolean;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
   const [addDialogError, setAddDialogError] = useState<string | null>(null);
   const [previewAddBusy, setPreviewAddBusy] = useState(false);
   const [structurePreview, setStructurePreview] = useState<PreparedStructurePreview | null>(null);
@@ -482,6 +508,97 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   } | null>(null);
 
   const selectedShot = useMemo(() => findShot(view, shotId), [view, shotId]);
+  const selectedGroup = useMemo<StoryboardGroupView | null>(() => {
+    if (!view || !selectedShot) return null;
+    for (const scene of view.scenes) {
+      if (scene.sceneId !== selectedShot.sceneId) continue;
+      const found = scene.groups.find((group) => group.groupId === selectedShot.groupId);
+      if (found) return found;
+    }
+    return null;
+  }, [selectedShot, view]);
+  const openGroupSharedDialog = useCallback((group: StoryboardGroupView) => {
+    setGroupSharedDialog({
+      sceneId: group.sceneId,
+      groupId: group.groupId,
+      groupName: group.name,
+      ...(group.overviewSha256 ? { expectedOverviewSha256: group.overviewSha256 } : {}),
+      sharedPromptBefore: group.sharedPromptBefore ?? "",
+      sharedPromptAfter: group.sharedPromptAfter ?? "",
+      sharedNegatives: group.sharedNegatives ?? "",
+      busy: false,
+      error: null,
+    });
+  }, []);
+  const saveGroupShared = useCallback(async () => {
+    if (!groupSharedDialog || groupSharedDialog.busy || isReadOnly) return;
+    const startedRoot = currentRootRef.current;
+    setGroupSharedDialog((prev) => (prev ? { ...prev, busy: true, error: null } : null));
+    try {
+      const res = await steps13Client.saveGroupSharedBlocks({
+        sceneId: groupSharedDialog.sceneId,
+        groupId: groupSharedDialog.groupId,
+        ...(groupSharedDialog.expectedOverviewSha256 ? { expectedOverviewSha256: groupSharedDialog.expectedOverviewSha256 } : {}),
+        sharedPromptBefore: groupSharedDialog.sharedPromptBefore,
+        sharedPromptAfter: groupSharedDialog.sharedPromptAfter,
+        sharedNegatives: groupSharedDialog.sharedNegatives,
+      });
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
+      setView(res.view);
+      setGroupSharedDialog(null);
+      setBanner({ tone: "ok", text: "已保存组公共设定" });
+      refreshShellStatus();
+    } catch (error: unknown) {
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
+      setGroupSharedDialog((prev) => (prev ? { ...prev, busy: false, error: error instanceof Error ? error.message : String(error) } : null));
+    }
+  }, [groupSharedDialog, isReadOnly]);
+  const openBatchImagesDialog = useCallback((target?: { sceneId: string; groupId: string; groupName: string }) => {
+    setBatchImagesDialog({
+      ...(target ? { sceneId: target.sceneId, groupId: target.groupId, groupLabel: target.groupName } : {}),
+      sourceDir: "",
+      files: [],
+      durationSeconds: 5,
+      motionText: "",
+      groupPrefix: "",
+      groupSuffix: "",
+      approve: true,
+      busy: false,
+      error: null,
+    });
+  }, []);
+  const submitBatchImages = useCallback(async () => {
+    if (!batchImagesDialog || batchImagesDialog.busy || isReadOnly) return;
+    if (!batchImagesDialog.sourceDir && batchImagesDialog.files.length === 0) {
+      setBatchImagesDialog((prev) => (prev ? { ...prev, error: "请先选择图片文件或图片文件夹" } : null));
+      return;
+    }
+    const startedRoot = currentRootRef.current;
+    setBatchImagesDialog((prev) => (prev ? { ...prev, busy: true, error: null } : null));
+    try {
+      const result = await steps13Client.batchShotsFromImages({
+        ...(batchImagesDialog.sourceDir ? { sourceDir: batchImagesDialog.sourceDir } : {}),
+        ...(batchImagesDialog.files.length > 0 ? { files: batchImagesDialog.files } : {}),
+        ...(batchImagesDialog.sceneId ? { sceneId: batchImagesDialog.sceneId } : {}),
+        ...(batchImagesDialog.groupId ? { groupId: batchImagesDialog.groupId } : {}),
+        durationSeconds: Math.max(1, Math.round(batchImagesDialog.durationSeconds)),
+        ...(batchImagesDialog.motionText.trim() ? { motionText: batchImagesDialog.motionText.trim() } : {}),
+        ...(batchImagesDialog.groupPrefix.trim() ? { groupPrefix: batchImagesDialog.groupPrefix.trim() } : {}),
+        ...(batchImagesDialog.groupSuffix.trim() ? { groupSuffix: batchImagesDialog.groupSuffix.trim() } : {}),
+        approve: batchImagesDialog.approve,
+      });
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
+      const firstShotId = result.created[0]?.shotId;
+      setBatchImagesDialog(null);
+      await load(firstShotId, true);
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
+      setBanner({ tone: "ok", text: `已导入 ${result.created.length} 个镜头` });
+      refreshShellStatus();
+    } catch (error: unknown) {
+      if (!mountedRef.current || currentRootRef.current !== startedRoot) return;
+      setBatchImagesDialog((prev) => (prev ? { ...prev, busy: false, error: error instanceof Error ? error.message : String(error) } : null));
+    }
+  }, [batchImagesDialog, isReadOnly]);
   const extView = view as ExtendedStoryboardReviewView | null;
   const videoModelLimit = extView?.videoModelLimit ?? null;
   const declaredSettings = extView?.declaredSettings ?? [];
@@ -1839,6 +1956,8 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           onSelectSegment={requestSegment}
           onAddScene={() => openAdd("scene", "root", "分镜与镜头根")}
           onAddChild={(kind, parentId, label) => openAdd(kind, parentId, label)}
+          onOpenGroupShared={openGroupSharedDialog}
+          onOpenBatchImages={openBatchImagesDialog}
         />
         <div className="ws-center" data-testid="storyboard-center-pane">
         <div ref={scrollRef} className="ws-center-scroll" data-testid="storyboard-scroll" onScroll={(event) => {
@@ -1847,7 +1966,12 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           {selectedShot === null ? (
             <div className="p-6" data-testid="storyboard-empty">
               <p className="text-body-md mb-3">暂无镜头</p>
-              <Button size="sm" disabled={isReadOnly} onClick={() => openAdd("scene", "root", "分镜与镜头根")}><Plus size={14} />新增场</Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" disabled={isReadOnly} onClick={() => openAdd("scene", "root", "分镜与镜头根")}><Plus size={14} />新增场</Button>
+                <Button size="sm" variant="outline" disabled={isReadOnly} data-testid="storyboard-empty-batch-images" onClick={() => openBatchImagesDialog()}>
+                  <ImagePlus aria-hidden size={14} />批量导入图片
+                </Button>
+              </div>
             </div>
           ) : mode === "review" ? (
             <div className="storyboard-review m3-sb-page" data-testid="storyboard-review-text">
@@ -1885,11 +2009,23 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
                       </div>
                       <div className="cc-kv-row">
                         <span className="cc-kv-label">镜头组</span>
-                        <div className="cc-kv-ctrl">
+                        <div className="cc-kv-ctrl flex flex-wrap items-center gap-2">
                           {currentShotMeta?.groupName ? (
                             <UserText as="span" className="m3-sb-ro-pill" title={currentShotMeta.groupName}>{currentShotMeta.groupName}</UserText>
                           ) : (
                             <span className="m3-sb-ro-pill" title="未分组">未分组</span>
+                          )}
+                          {selectedGroup !== null && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={selectedGroup.sharedPromptBefore || selectedGroup.sharedPromptAfter || selectedGroup.sharedNegatives ? "default" : "outline"}
+                              data-testid="storyboard-group-shared-btn"
+                              onClick={() => openGroupSharedDialog(selectedGroup)}
+                            >
+                              <Layers aria-hidden size={13} />
+                              <span>组公共设定</span>
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -2308,6 +2444,250 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
           onConfirm={() => void previewAdd()}
         />
       )}
+      {groupSharedDialog !== null && (
+        <div
+          className="wb-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !groupSharedDialog.busy) setGroupSharedDialog(null);
+          }}
+        >
+          <FocusTrapDialog
+            label="组公共设定"
+            onClose={() => { if (!groupSharedDialog.busy) setGroupSharedDialog(null); }}
+            testId="storyboard-group-shared-dialog"
+            className="wave3a-dialog h-fit max-h-[calc(100dvh-60px)] w-[min(94vw,560px)] overflow-y-auto p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Layers aria-hidden size={16} />
+                <h2 className="text-headline-sm truncate">组公共设定 · <UserText>{groupSharedDialog.groupName}</UserText></h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                aria-label="关闭组公共设定"
+                disabled={groupSharedDialog.busy}
+                onClick={() => setGroupSharedDialog(null)}
+              >
+                <X aria-hidden size={16} />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-body-sm font-medium">组公共前段</span>
+                <textarea
+                  rows={3}
+                  readOnly={isReadOnly || groupSharedDialog.busy}
+                  data-testid="group-shared-before-input"
+                  className="field-input field-textarea w-full"
+                  value={groupSharedDialog.sharedPromptBefore}
+                  onChange={(event) => setGroupSharedDialog((prev) => (prev ? { ...prev, sharedPromptBefore: event.target.value } : null))}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-body-sm font-medium">组公共后段</span>
+                <textarea
+                  rows={3}
+                  readOnly={isReadOnly || groupSharedDialog.busy}
+                  data-testid="group-shared-after-input"
+                  className="field-input field-textarea w-full"
+                  value={groupSharedDialog.sharedPromptAfter}
+                  onChange={(event) => setGroupSharedDialog((prev) => (prev ? { ...prev, sharedPromptAfter: event.target.value } : null))}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-body-sm font-medium">组公共负面约束</span>
+                <textarea
+                  rows={3}
+                  readOnly={isReadOnly || groupSharedDialog.busy}
+                  data-testid="group-shared-negatives-input"
+                  className="field-input field-textarea w-full"
+                  value={groupSharedDialog.sharedNegatives}
+                  onChange={(event) => setGroupSharedDialog((prev) => (prev ? { ...prev, sharedNegatives: event.target.value } : null))}
+                />
+              </label>
+            </div>
+            {groupSharedDialog.error !== null && <p role="alert" className="text-destructive text-label-xs">{groupSharedDialog.error}</p>}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" disabled={groupSharedDialog.busy} onClick={() => setGroupSharedDialog(null)}>
+                <X aria-hidden size={13} />取消
+              </Button>
+              <Button
+                size="sm"
+                disabled={isReadOnly || groupSharedDialog.busy}
+                data-testid="group-shared-save-btn"
+                onClick={() => void saveGroupShared()}
+              >
+                <Save aria-hidden size={13} />{groupSharedDialog.busy ? "保存中…" : "保存"}
+              </Button>
+            </div>
+          </FocusTrapDialog>
+        </div>
+      )}
+      {batchImagesDialog !== null && (
+        <div
+          className="wb-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !batchImagesDialog.busy) setBatchImagesDialog(null);
+          }}
+        >
+          <FocusTrapDialog
+            label="批量导入图片建镜"
+            onClose={() => { if (!batchImagesDialog.busy) setBatchImagesDialog(null); }}
+            testId="storyboard-batch-images-dialog"
+            className="wave3a-dialog h-fit max-h-[calc(100dvh-60px)] w-[min(94vw,560px)] overflow-y-auto p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ImagePlus aria-hidden size={16} />
+                <h2 className="text-headline-sm truncate">
+                  批量导入图片建镜
+                  {batchImagesDialog.groupLabel ? <> · <UserText>{batchImagesDialog.groupLabel}</UserText></> : null}
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                aria-label="关闭批量导入图片弹窗"
+                disabled={batchImagesDialog.busy}
+                onClick={() => setBatchImagesDialog(null)}
+              >
+                <X aria-hidden size={16} />
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={batchImagesDialog.busy}
+                data-testid="batch-pick-files-btn"
+                onClick={() => {
+                  void getDesktopBridge()
+                    .selectFiles({
+                      title: "选择图片",
+                      multiple: true,
+                      filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"] }],
+                    })
+                    .then((picked) => {
+                      if (!picked || picked.length === 0) return;
+                      setBatchImagesDialog((prev) => (prev ? { ...prev, files: picked, sourceDir: "", error: null } : null));
+                    })
+                    .catch((err: unknown) => {
+                      setBatchImagesDialog((prev) => (prev ? { ...prev, error: err instanceof Error ? err.message : String(err) } : null));
+                    });
+                }}
+              >
+                <ImageIcon aria-hidden size={13} />选择图片文件
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={batchImagesDialog.busy}
+                data-testid="batch-pick-dir-btn"
+                onClick={() => {
+                  void getDesktopBridge()
+                    .selectDirectory()
+                    .then((dir) => {
+                      if (!dir) return;
+                      setBatchImagesDialog((prev) => (prev ? { ...prev, sourceDir: dir, files: [], error: null } : null));
+                    })
+                    .catch((err: unknown) => {
+                      setBatchImagesDialog((prev) => (prev ? { ...prev, error: err instanceof Error ? err.message : String(err) } : null));
+                    });
+                }}
+              >
+                <FolderOpen aria-hidden size={13} />选择图片文件夹
+              </Button>
+            </div>
+            {(batchImagesDialog.files.length > 0 || batchImagesDialog.sourceDir.length > 0) && (
+              <p className="rounded-md bg-[var(--wb-panel-2)] px-2.5 py-1.5 text-body-sm" data-testid="batch-selection-summary">
+                {batchImagesDialog.files.length > 0
+                  ? `已选 ${batchImagesDialog.files.length} 张图片`
+                  : batchImagesDialog.sourceDir}
+              </p>
+            )}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-body-sm font-medium">单镜时长（秒）</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={creativeDurationLimit}
+                  disabled={batchImagesDialog.busy}
+                  data-testid="batch-duration-input"
+                  className="field-input w-full"
+                  value={batchImagesDialog.durationSeconds}
+                  onChange={(event) => {
+                    const num = Number(event.target.value);
+                    setBatchImagesDialog((prev) => (prev ? { ...prev, durationSeconds: Number.isFinite(num) ? Math.max(1, Math.round(num)) : 5 } : null));
+                  }}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-body-sm font-medium">统一运镜</span>
+                <input
+                  type="text"
+                  disabled={batchImagesDialog.busy}
+                  data-testid="batch-motion-input"
+                  className="field-input w-full"
+                  value={batchImagesDialog.motionText}
+                  onChange={(event) => setBatchImagesDialog((prev) => (prev ? { ...prev, motionText: event.target.value } : null))}
+                />
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-body-sm font-medium">组公共前段</span>
+              <textarea
+                rows={2}
+                disabled={batchImagesDialog.busy}
+                data-testid="batch-prefix-input"
+                className="field-input field-textarea w-full"
+                value={batchImagesDialog.groupPrefix}
+                onChange={(event) => setBatchImagesDialog((prev) => (prev ? { ...prev, groupPrefix: event.target.value } : null))}
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-body-sm font-medium">组公共后段</span>
+              <textarea
+                rows={2}
+                disabled={batchImagesDialog.busy}
+                data-testid="batch-suffix-input"
+                className="field-input field-textarea w-full"
+                value={batchImagesDialog.groupSuffix}
+                onChange={(event) => setBatchImagesDialog((prev) => (prev ? { ...prev, groupSuffix: event.target.value } : null))}
+              />
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-body-sm">
+              <input
+                type="checkbox"
+                disabled={batchImagesDialog.busy}
+                data-testid="batch-approve-checkbox"
+                checked={batchImagesDialog.approve}
+                onChange={(event) => setBatchImagesDialog((prev) => (prev ? { ...prev, approve: event.target.checked } : null))}
+              />
+              <span>导入后直接确认选用为关键帧</span>
+            </label>
+            {batchImagesDialog.error !== null && <p role="alert" className="text-destructive text-label-xs">{batchImagesDialog.error}</p>}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" disabled={batchImagesDialog.busy} onClick={() => setBatchImagesDialog(null)}>
+                <X aria-hidden size={13} />取消
+              </Button>
+              <Button
+                size="sm"
+                disabled={isReadOnly || batchImagesDialog.busy || (!batchImagesDialog.sourceDir && batchImagesDialog.files.length === 0)}
+                data-testid="batch-submit-btn"
+                onClick={() => void submitBatchImages()}
+              >
+                <ImagePlus aria-hidden size={13} />{batchImagesDialog.busy ? "导入中…" : "导入并建镜"}
+              </Button>
+            </div>
+          </FocusTrapDialog>
+        </div>
+      )}
       {structurePreview !== null && (
         <StructureConfirmDialog preview={structurePreview} applying={structureApplying} onCancel={() => setStructurePreview(null)} onConfirm={() => void applyAdd()} />
       )}
@@ -2362,7 +2742,7 @@ export function StoryboardWorkspace({ projectRoot, initialShotId, onShotChange }
   );
 }
 
-function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width, readOnly = false, onResize, onClose, onSelectShot, onSelectSegment, onAddScene, onAddChild }: {
+function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width, readOnly = false, onResize, onClose, onSelectShot, onSelectSegment, onAddScene, onAddChild, onOpenGroupShared, onOpenBatchImages }: {
   view: StoryboardReviewView | null;
   shotId: string | null;
   segmentNumber: number;
@@ -2376,6 +2756,8 @@ function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width,
   onSelectSegment: (number: number) => void;
   onAddScene: () => void;
   onAddChild: (kind: "group" | "shot" | "storyboard", parentId: string, label: string) => void;
+  onOpenGroupShared: (group: StoryboardGroupView) => void;
+  onOpenBatchImages: (target?: { sceneId: string; groupId: string; groupName: string }) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState("");
@@ -2414,6 +2796,9 @@ function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width,
         <span className="panel-head__title">分镜</span>
         <span className="wb-tree-scene-count">{view?.scenes?.length ?? 0} 场 / {view?.shotCount ?? 0} 镜</span>
         <div className="m3-inline-actions">
+          <button type="button" className="icon-btn icon-btn--sm" aria-label="批量导入图片" title="批量导入图片" data-testid="storyboard-bar-batch-images" disabled={readOnly} onClick={() => onOpenBatchImages()}>
+            <ImagePlus aria-hidden size={14} />
+          </button>
           <button type="button" className="icon-btn icon-btn--sm" aria-label="新增场" title="新增场" data-testid="storyboard-bar-add-scene" disabled={readOnly} onClick={onAddScene}>
             <Plus aria-hidden size={14} />
           </button>
@@ -2493,7 +2878,16 @@ function StoryboardDirectory({ view, shotId, segmentNumber, open, narrow, width,
                           <MoreHorizontal aria-hidden size={14} />
                         </button>
                       </div>
-                      {menu === groupKey && <RowMenu items={[{ label: "新增镜头", disabled: readOnly, run: () => onAddChild("shot", `group:${groupKey}`, group.name) }]} onClose={() => setMenu(null)} />}
+                      {menu === groupKey && (
+                        <RowMenu
+                          items={[
+                            { label: "新增镜头", disabled: readOnly, run: () => onAddChild("shot", `group:${groupKey}`, group.name) },
+                            { label: "组公共设定", disabled: false, run: () => onOpenGroupShared(group) },
+                            { label: "批量导入图片到本组", disabled: readOnly, run: () => onOpenBatchImages({ sceneId: scene.sceneId, groupId: group.groupId, groupName: group.name }) },
+                          ]}
+                          onClose={() => setMenu(null)}
+                        />
+                      )}
                       <div className="tree-children wb-tree-group-children" data-collapsed={!groupOpen || undefined}>
                         {shots.map((shot) => {
                           const active = shot.shotId === shotId;

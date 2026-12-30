@@ -15,14 +15,24 @@ import type {
   StoryCoreFieldsPatch,
 } from "../../service/project/planning-service.js";
 import type {
+  GroupSharedSaveInput,
+  GroupSharedSaveResult,
   StoryboardSettingRefInput,
   StoryboardSettingRefResult,
 } from "../../service/project/storyboard-write.js";
+import type {
+  BatchFromImagesInput,
+  BatchShotsFromImagesResult,
+} from "../../service/project/batch-from-images.js";
 import { ApiError } from "./api-client.js";
 import { getDesktopBridge } from "./desktop.js";
 import type { EndpointBody } from "./types.js";
 
 export type {
+  BatchFromImagesInput,
+  BatchShotsFromImagesResult,
+  GroupSharedSaveInput,
+  GroupSharedSaveResult,
   PlanningCreateInput,
   PlanningCreateResult,
   PlanningImpactInput,
@@ -357,4 +367,8 @@ export const steps13Client = {
     call("POST", "/api/project/planning/impact", input),
   updateStoryboardSettingRef: (input: StoryboardSettingRefInput): Promise<StoryboardSettingRefResult> =>
     call("POST", "/api/project/storyboard/setting-ref", input),
+  saveGroupSharedBlocks: (input: GroupSharedSaveInput): Promise<GroupSharedSaveResult> =>
+    call("POST", "/api/project/storyboard/group-shared", input),
+  batchShotsFromImages: (input: BatchFromImagesInput): Promise<BatchShotsFromImagesResult> =>
+    call("POST", "/api/project/storyboard/batch-from-images", input),
 };
